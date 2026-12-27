@@ -59,6 +59,11 @@ impl Gpu {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("ThreadBloom"),
+                    // Vertex-only instance data needs neither storage nor compute.
+                    // GLES 3 devices can expose just 16 KiB for uniform bindings.
+                    required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+                        .using_resolution(adapter.limits())
+                        .using_alignment(adapter.limits()),
                     ..Default::default()
                 },
                 None,

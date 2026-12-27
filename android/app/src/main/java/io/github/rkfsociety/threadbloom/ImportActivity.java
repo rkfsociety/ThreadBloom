@@ -1,7 +1,6 @@
 package io.github.rkfsociety.threadbloom;
 
 import android.app.Activity;
-import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
 import android.net.Uri;
@@ -52,7 +51,7 @@ public final class ImportActivity extends Activity {
 
     private void complete(boolean accepted) {
         if (accepted) {
-            startActivity(new Intent(this, NativeActivity.class)
+            startActivity(new Intent(this, BloomActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
         } else {
             TextView message = new TextView(this);

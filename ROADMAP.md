@@ -46,7 +46,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Automatic semantic versioning and a single APK release asset.
 - [x] Keep the offline browser editor separate from the Android build. No Pages deployment.
 - [x] Configure a persistent production keystore in GitHub Actions secrets.
-- [ ] Verify an in-place upgrade between two production-signed APKs.
+- [x] Android 14 emulator retained tutorial completion on an in-place upgrade from v0.3.0 to build 1015. That candidate was withheld after a separate Android 15 GPU limit failure.
 - Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Older releases and version tags are removed only after successful publication.
 
 - [x] Add an Android emulator release gate for tutorial, blocked taps, win, loss, undo and resume. Inspect android-screens in the run for runtime evidence.

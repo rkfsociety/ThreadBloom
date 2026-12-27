@@ -15,7 +15,7 @@ Android is the sole game target. The host Rust build runs tests and development 
 
 ## Android client
 
-The manifest locks the game to portrait. NativeActivity forwards lifecycle and touch events to winit. The game accepts one pointer at a time, ignores additional fingers and cancels taps after a drag or suspension. Drag tolerance uses device scale. The rack and hit tests share portrait coordinates. No picture taps select stitches.
+The manifest locks the game to portrait. BloomActivity hides system bars on focus and inherits NativeActivity, which forwards lifecycle and touch events to winit. The game accepts one pointer at a time, ignores additional fingers and cancels taps after a drag or suspension. Drag tolerance uses device scale. The rack and hit tests share portrait coordinates. No picture taps select stitches.
 
 Game state owns undo history, tutorial, level selection, completion and progress. The renderer reads settled column stacks and interpolates only the column in flight. Progress is stored in the app's internal data directory. The renderer owns the surface, device, pipelines and reusable instance buffer. Suspension releases the surface and resumption recreates it.
 
@@ -23,7 +23,7 @@ The launcher shortcut opens a Java activity using the Android document picker. A
 
 ## Mobile rendering
 
-wgpu selects a low-power Vulkan or GLES adapter compatible with the Android surface. WGSL draws the board, stitches, thread segments and interface using instancing. A separate depth-tested pipeline draws original lathed spool meshes. Spool geometry is shared across instances. Sustained slow animation frames select the smaller of two prebuilt meshes. A longer recovery window prevents rapid toggling. The adaptive launcher icon is original vector artwork in the Android resources. Android native libraries are linked with 16 KiB page alignment. The interface displays spool fill and uses localized RU/EN labels.
+wgpu selects a low-power Vulkan or GLES adapter compatible with the Android surface. The device request uses the GLES 3 minimum shader profile with adapter-specific resolution and alignment. WGSL draws the board, stitches, thread segments and interface using instancing. A separate depth-tested pipeline draws original lathed spool meshes. Spool geometry is shared across instances. Sustained slow animation frames select the smaller of two prebuilt meshes. A longer recovery window prevents rapid toggling. The adaptive launcher icon is original vector artwork in the Android resources. Android native libraries are linked with 16 KiB page alignment. The interface displays spool fill and uses localized RU/EN labels.
 
 Rendering is requested on input, resize, recovery and during thread animation. Idle scenes do not continuously redraw. Device loss and outdated surfaces trigger reconfiguration or recreation. Physical-device profiling is still required to establish frame time, thermal behavior and battery use.
 

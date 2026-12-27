@@ -47,7 +47,7 @@ def check(name, modal):
 
 
 def start():
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/android.app.NativeActivity")
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
     time.sleep(4)
 
 
@@ -115,7 +115,7 @@ def main():
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(1)
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/android.app.NativeActivity")
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
     time.sleep(3)
     check("resumed", False)
 
