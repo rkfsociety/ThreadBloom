@@ -14,6 +14,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Host replay compares every completed animation sequence with the solver.
 - [x] Solver hardening pass in thread-core: stitch-id to index map precomputed once per state replaces linear scans in exposed/obstacle_open; activation quota saturates instead of underflowing when slots over-reserve pixels (edge-case unit test added); a guard unit test now fails if assets/levels JSON files drift from LEVEL_COUNT or a level is unreachable through builtin_level. fmt/test/clippy green on host; solver semantics unchanged.
 - [x] Deterministic frame-rate independent wind animation in thread-game: WIND_STEP=1/60 with a time accumulator and MAX_WIND_SUBSTEPS=5 caps consumption per frame; thread-core gained three Thread::step unit tests covering convergence, sag and stability. fmt/test/clippy green on host, workspace tests pass 26.
+- [x] Fix clippy::extend_with_drain in crates/thread-game/src/renderer.rs:544 (instances.append instead of extend+drain); the CI clippy -D warnings gate on rust 1.101 in the Android build and publish workflow no longer blocks. fmt/test/clippy green, workspace tests pass 26.
 
 ## 2. Android interaction
 
