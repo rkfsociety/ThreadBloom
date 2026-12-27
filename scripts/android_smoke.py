@@ -96,11 +96,7 @@ def wait_for_process(timeout=PROCESS_TIMEOUT):
 def screen(name):
     wait_for_process()
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
-    pixels = capture()
-    w = 720
-    # Sample the shared interior of the compact tutorial, old tutorial
-    # and result dialogs. A live board shows textured pixels here.
-    return pixels
+    return capture()
 
 
 def check(name, modal):
@@ -114,6 +110,16 @@ def check(name, modal):
     if (flat > 0.85) != modal:
         raise RuntimeError(f"Unexpected board or dialog at {name}")
     return samples
+
+
+def wait_for_unchanged_frame(expected, timeout=15):
+    """Allow transient rejection feedback to finish before comparing the scene."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if capture()[120*2880:1390*2880] == expected:
+            return
+        time.sleep(0.25)
+    raise RuntimeError("Picture or locked spool changed the settled board")
 
 
 def start():
@@ -215,10 +221,9 @@ def main():
     check("tutorial", False)
     board = capture()[120*2880:1390*2880]
     tap(360, 460)
-    tap(195, 1190)
+    tap(195, 1190, 0.1)
     screen("locked")
-    if capture()[120*2880:1390*2880] != board:
-        raise RuntimeError("Picture or locked spool changed the board")
+    wait_for_unchanged_frame(board)
     play_bloom()
     check("won", True)
     tap(360, 1073)

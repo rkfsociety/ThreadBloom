@@ -16,6 +16,13 @@ class SmokeWaitTests(unittest.TestCase):
                 android_smoke.check_no_failures({old})
             android_smoke.check_no_failures({old, new})
 
+    def test_wait_for_rejection_feedback_to_settle(self):
+        expected = b"board"
+        frame = bytes(120*2880) + expected
+        with mock.patch.object(android_smoke, "capture", side_effect=[b"feedback", frame]), \
+                mock.patch.object(android_smoke.time, "sleep"):
+            android_smoke.wait_for_unchanged_frame(expected)
+
     def test_explicit_activity_across_upgrade(self):
         for activity in ("android.app.NativeActivity", ".BloomActivity"):
             component = android_smoke.PACKAGE + "/" + activity
