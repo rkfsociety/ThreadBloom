@@ -18,7 +18,8 @@
 - [x] Image quantization, CLI validation and editing.
 - [x] Standalone browser editor with import, export and dependencies.
 - [x] Three original geometric levels with solver tests.
-- [ ] Add layered image segmentation, difficulty controls and solver diagnostics.
+- [x] Add configurable image layers, palette size and solver diagnostics.
+- [ ] Add region segmentation and playtest-based difficulty tuning.
 - Acceptance requires deterministic generation and verified solutions for shipped levels.
 
 ## 4. Rendering

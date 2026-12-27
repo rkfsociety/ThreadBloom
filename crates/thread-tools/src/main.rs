@@ -1,5 +1,7 @@
 use std::{env, fs, process};
-use thread_core::{solve, Level, Stitch};
+#[cfg(test)]
+use thread_core::solve;
+use thread_core::{solve_detailed, Level, SearchStatus, Stitch};
 
 fn read_level(path: &str) -> Result<Level, String> {
     let l: Level = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
@@ -16,9 +18,12 @@ fn number(s: &str) -> Result<u32, String> {
     s.parse().map_err(|_| format!("invalid number: {s}"))
 }
 
-fn generate(input: &str, size: u32) -> Result<Level, String> {
+fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Level, String> {
     if !(2..=16).contains(&size) {
         return Err("size must be 2..16".into());
+    }
+    if !(1..=6).contains(&max_colors) || !(1..=size).contains(&layers) {
+        return Err("colors must be 1..6 and layers 1..size".into());
     }
     let img = image::open(input)
         .map_err(|e| e.to_string())?
@@ -33,7 +38,7 @@ fn generate(input: &str, size: u32) -> Result<Level, String> {
     }
     let mut colors: Vec<_> = counts.into_iter().collect();
     colors.sort_by_key(|(c, n)| (std::cmp::Reverse(*n), *c));
-    let palette: Vec<u32> = colors.iter().take(6).map(|p| p.0).collect();
+    let palette: Vec<u32> = colors.iter().take(max_colors).map(|p| p.0).collect();
     let mut stitches = Vec::new();
     for (x, y, p) in img.enumerate_pixels() {
         let c = quantize(p);
@@ -53,7 +58,13 @@ fn generate(input: &str, size: u32) -> Result<Level, String> {
             .unwrap()
             .0;
         let id = y * size + x;
-        let requires = if y > 0 { vec![id - size] } else { vec![] };
+        let layer = y * layers / size;
+        let requires = if layer > 0 {
+            let previous_row = ((layer - 1) * size).div_ceil(layers);
+            vec![previous_row * size + x]
+        } else {
+            vec![]
+        };
         stitches.push(Stitch {
             id,
             position: [
@@ -80,10 +91,27 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, file] if cmd == "validate" => { read_level(file)?; println!("Valid"); }
         [cmd, file] if cmd == "solve" => {
             let l = read_level(file)?;
-            let path = solve(&l, 100_000).ok_or("no solution found within search budget")?;
+            let path = solve_detailed(&l, 100_000)?.path.ok_or("no solution found within search budget")?;
             println!("{}", serde_json::to_string(&path.iter().map(|&i| l.stitches[i].id).collect::<Vec<_>>()).unwrap());
         }
-        [cmd, input, output, size] if cmd == "generate" => save(output, &generate(input, number(size)?)?)?,
+        [cmd, file, budget] if cmd == "analyze" => {
+            let level = read_level(file)?;
+            let report = solve_detailed(&level, number(budget)? as usize)?;
+            let status = match report.status {
+                SearchStatus::Solved => "solved",
+                SearchStatus::Unsolvable => "unsolvable",
+                SearchStatus::BudgetExceeded => "budget_exceeded",
+            };
+            let ids = report.path.map(|p| p.into_iter().map(|i| level.stitches[i].id).collect::<Vec<_>>());
+            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"stitch_ids":ids}));
+        }
+        [cmd, input, output, size] if cmd == "generate" => {
+            let size = number(size)?;
+            save(output, &generate(input, size, 6, size)?)?;
+        }
+        [cmd, input, output, size, colors, layers] if cmd == "generate" => {
+            save(output, &generate(input, number(size)?, number(colors)? as usize, number(layers)?)?)?;
+        }
         [cmd, input, output, op, rest @ ..] if cmd == "edit" => {
             let mut l = read_level(input)?;
             match (op.as_str(), rest) {
@@ -109,7 +137,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             save(output, &l)?;
         }
-        _ => return Err("usage: thread-tools validate FILE | solve FILE | generate IMAGE OUTPUT SIZE | edit INPUT OUTPUT OP ...".into()),
+        _ => return Err("usage: thread-tools validate FILE | solve FILE | generate IMAGE OUTPUT SIZE [COLORS LAYERS] | analyze FILE BUDGET | edit INPUT OUTPUT OP ...".into()),
     }
     Ok(())
 }
@@ -135,7 +163,10 @@ mod tests {
             };
         }
         image.save(&path).unwrap();
-        let level = generate(path.to_str().unwrap(), 4).unwrap();
+        let level = generate(path.to_str().unwrap(), 4, 6, 4).unwrap();
+        let flat = generate(path.to_str().unwrap(), 4, 2, 1).unwrap();
+        assert!(flat.stitches.iter().all(|s| s.requires.is_empty()));
+        assert!(level.stitches.iter().any(|s| !s.requires.is_empty()));
         fs::remove_file(path).unwrap();
         level.validate().unwrap();
         assert_eq!(solve(&level, 1000).unwrap().len(), 16);

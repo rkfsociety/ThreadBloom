@@ -193,10 +193,22 @@ impl State {
     }
 }
 
-/// Breadth-first search. Returns stitch indices, or None if the budget is exhausted or no solution exists.
-pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
-    level.validate().ok()?;
-    // Try a deterministic low-cost path before expanding the search frontier.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SearchStatus {
+    Solved,
+    Unsolvable,
+    BudgetExceeded,
+}
+#[derive(Debug)]
+pub struct SearchReport {
+    pub status: SearchStatus,
+    pub path: Option<Vec<usize>>,
+    pub expanded: usize,
+}
+
+/// Find a solution using a greedy pass followed by bounded breadth-first search.
+pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, String> {
+    level.validate()?;
     if level.stitches.len() <= budget {
         let mut state = State::new(level);
         let mut path = Vec::new();
@@ -214,11 +226,17 @@ pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
                     (used > 0, used + s.length, std::cmp::Reverse(i))
                 });
             let Some(i) = next else { break };
-            state.take(level, i).ok()?;
+            if state.take(level, i).is_err() {
+                break;
+            }
             path.push(i);
         }
         if state.won() {
-            return Some(path);
+            return Ok(SearchReport {
+                status: SearchStatus::Solved,
+                expanded: path.len(),
+                path: Some(path),
+            });
         }
     }
     let initial = State::new(level);
@@ -228,10 +246,18 @@ pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
     let mut expanded = 0;
     while let Some((state, path)) = queue.pop_front() {
         if state.won() {
-            return Some(path);
+            return Ok(SearchReport {
+                status: SearchStatus::Solved,
+                path: Some(path),
+                expanded,
+            });
         }
         if expanded >= budget {
-            return None;
+            return Ok(SearchReport {
+                status: SearchStatus::BudgetExceeded,
+                path: None,
+                expanded,
+            });
         }
         expanded += 1;
         for i in 0..level.stitches.len() {
@@ -239,7 +265,11 @@ pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
                 let mut next = state.clone();
                 if next.take(level, i).is_ok() && seen.insert(next.clone()) {
                     if seen.len() > budget.saturating_mul(8).max(1) {
-                        return None;
+                        return Ok(SearchReport {
+                            status: SearchStatus::BudgetExceeded,
+                            path: None,
+                            expanded,
+                        });
                     }
                     let mut steps = path.clone();
                     steps.push(i);
@@ -248,7 +278,15 @@ pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
             }
         }
     }
-    None
+    Ok(SearchReport {
+        status: SearchStatus::Unsolvable,
+        path: None,
+        expanded,
+    })
+}
+
+pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
+    solve_detailed(level, budget).ok()?.path
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -383,6 +421,26 @@ mod tests {
         let mut state = State::new(&tiny);
         state.take(&tiny, 0).unwrap();
         assert!(state.slots[0].is_none());
+    }
+    #[test]
+    fn search_distinguishes_dead_ends_and_budget() {
+        let mut level = demo_level();
+        level.stitches.truncate(2);
+        level.stitches[0].requires.clear();
+        level.stitches[1].requires.clear();
+        level.stitches[0].color = 0;
+        level.stitches[1].color = 1;
+        level.obstacles.clear();
+        level.slots = 1;
+        level.spool_capacity = 2;
+        assert_eq!(
+            solve_detailed(&level, 0).unwrap().status,
+            SearchStatus::BudgetExceeded
+        );
+        assert_eq!(
+            solve_detailed(&level, 100).unwrap().status,
+            SearchStatus::Unsolvable
+        );
     }
     #[test]
     fn detects_gate_cycles() {

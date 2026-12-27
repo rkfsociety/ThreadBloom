@@ -17,7 +17,7 @@ The debug APK is under app/build/outputs/apk/debug. Release builds require a sep
 Validate level.json with thread-tools first. On a device with adb and a debuggable installation, copy it into the app's internal data directory, then restart the app.
 
 ```sh
-adb shell run-as io.github.rkfsociety.threadbloom sh -c 'cat > custom-level.json' < level.json
+adb shell "run-as io.github.rkfsociety.threadbloom sh -c 'cat > custom-level.json'" < level.json
 ```
 
 Remove custom-level.json with run-as to return to bundled levels. Production builds need an Android document picker for user-facing import.

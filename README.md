@@ -28,9 +28,13 @@ The CLI and browser editor are development tools. GitHub Pages hosts the editor.
 cargo run -p thread-tools -- validate assets/levels/bloom.json
 cargo run -p thread-tools -- solve assets/levels/bloom.json
 cargo run -p thread-tools -- generate picture.png level.json 12
+cargo run -p thread-tools -- generate picture.png level.json 12 4 3
+cargo run -p thread-tools -- analyze level.json 100000
 cargo run -p thread-tools -- edit level.json edited.json link 2 1
 python3 -m http.server
 ```
+
+The optional generator arguments set the maximum palette size (1–6) and layer count (1–size). Analyze reports solved, unsolvable or budget_exceeded with a path when available.
 
 Open /web/editor.html when serving the repository locally. The editor imports and exports JSON. CLI editing supports add ID X Y COLOR, remove ID, link ID REQUIRED and unlink ID REQUIRED.
 
