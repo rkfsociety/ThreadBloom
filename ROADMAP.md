@@ -59,3 +59,4 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Unit-test host-independent thread-game logic: tutorial, undo, reset and level selection, vertex/instance strides, gamma rgb and bitmap glyphs. fmt, workspace tests and clippy pass; aarch64-linux-android compiles and passes clippy.
 - [ ] Execute the new thread-game tests on a run where their Android cfg is active; they cannot run on the host.
 - Acceptance — imported invalid levels show a localized error and leave existing progress intact.
+- Verified: the unit-test commit covers exactly game.rs, spool.rs, renderer.rs and this file; working tree clean; the host run stays blocked by the Android cfg.
