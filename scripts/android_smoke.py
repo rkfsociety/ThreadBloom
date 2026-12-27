@@ -289,9 +289,12 @@ def main():
         adb("shell", "wm", "density", "280")
         time.sleep(5)
     check("resized", False)
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.BloomActivity",
-        "-f", "0x10008000")
-    time.sleep(4)
+    # Restart the process from the background. CLEAR_TASK on a live
+    # SwiftShader activity can crash the host emulator during GPU teardown.
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
+    adb("shell", "am", "force-stop", PACKAGE)
+    start()
     check("recreated", False)
     check_no_failures(baseline)
 
