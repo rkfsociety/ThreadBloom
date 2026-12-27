@@ -40,9 +40,15 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo run -p thread-tools --locked -- validate assets/levels/bloom.json
-      - run: cargo run -p thread-tools --locked -- solve assets/levels/bloom.json
+      - name: Validate and solve all shipped levels
+        run: |
+          for level in assets/levels/*.json; do
+            cargo run -p thread-tools --locked -- validate "$level"
+            cargo run -p thread-tools --locked -- solve "$level"
+          done
   android:
+    outputs:
+      signing: ${{ steps.signing.outputs.mode }}
     needs: [test, version]
     env:
       THREADBLOOM_VERSION: ${{ needs.version.outputs.version }}
@@ -53,6 +59,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
+          components: clippy
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -67,67 +74,51 @@ jobs:
           "$sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
+      - run: cargo ndk -t arm64-v8a clippy -p thread-game --lib --locked -- -D warnings
       - run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p thread-game --release --lib --locked
-      - name: Prepare optional release signing
+      - name: Prepare APK signing
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [[ -z "$KEYSTORE_BASE64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]]; then exit 0; fi
+          if [[ -z "$KEYSTORE_BASE64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]]; then
+            echo "mode=development" >> "$GITHUB_OUTPUT"
+            echo "THREADBLOOM_ALLOW_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
+            echo "::warning::Using an ephemeral debug signing key. Configure release signing secrets for upgradeable production APKs."
+            exit 0
+          fi
           if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
             echo "All four Android signing secrets are required." >&2
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/threadbloom-release.jks"
           echo "THREADBLOOM_KEYSTORE=$RUNNER_TEMP/threadbloom-release.jks" >> "$GITHUB_ENV"
-      - name: Build APKs
-        run: gradle :app:assembleDebug :app:assembleRelease
+          echo "mode=production" >> "$GITHUB_OUTPUT"
+      - name: Build signed release APK
+        run: gradle :app:assembleRelease
         working-directory: android
         env:
           THREADBLOOM_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           THREADBLOOM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           THREADBLOOM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Verify and package APK
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          mkdir -p dist
+          cp "$apk" dist/ThreadBloom.apk
       - name: Remove temporary signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/threadbloom-release.jks"
       - uses: actions/upload-artifact@v4
         with:
-          name: android-debug
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: android-apk
+          path: dist/ThreadBloom.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-release
-          path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-  pages:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - name: Assemble level editor
-        run: |
-          mkdir -p dist/web dist/assets
-          cp web/editor.html dist/web/
-          cp web/site-root.html dist/index.html
-          cp -r assets/levels dist/assets/
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-      - name: Deploy editor
-        id: deployment
-        uses: actions/deploy-pages@v4
   release:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [android, version]
@@ -146,4 +137,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          SIGNING_MODE: ${{ needs.android.outputs.signing }}
         run: python3 scripts/publish_release.py
+
+  unpublish-pages:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+    steps:
+      - name: Remove the obsolete GitHub Pages site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh api "repos/$GH_REPO/pages" --silent 2>pages-error; then
+            gh api --method DELETE "repos/$GH_REPO/pages" --silent
+          elif grep -q 'HTTP 404' pages-error; then
+            echo "Pages is already disabled."
+          else
+            cat pages-error >&2
+            exit 1
+          fi

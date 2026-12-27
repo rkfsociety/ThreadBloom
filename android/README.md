@@ -1,23 +1,30 @@
-# Android build
+# Android packaging and signing
 
-Install JDK 17, Gradle 8.9, Android SDK 35 and NDK 27.2.12479018. Set ANDROID_HOME and ANDROID_NDK_HOME.
+CI builds a universal APK for ARM64 and x86_64 with JDK 17, Gradle 8.9, SDK 35 and NDK 27.2.12479018. The workflow verifies the APK using apksigner.
 
-```sh
-rustup target add aarch64-linux-android x86_64-linux-android
-cargo install cargo-ndk --locked
-cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p thread-game --release --lib --locked
-cd android
-gradle :app:assembleDebug
-```
+## Production signing
 
-The debug APK is under app/build/outputs/apk/debug. Release builds are unsigned by default. To sign GitHub Actions releases, configure the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Store the keystore securely and never commit it. The workflow removes its temporary copy after building.
+Create and securely back up a release keystore. Keep the same key for all updates. Never commit the keystore or passwords. Configure these repository Actions secrets
 
-## Custom levels on a debug installation
+- ANDROID_KEYSTORE_BASE64
+- ANDROID_KEYSTORE_PASSWORD
+- ANDROID_KEY_ALIAS
+- ANDROID_KEY_PASSWORD
 
-Validate level.json with thread-tools first. On a device with adb and a debuggable installation, copy it into the app's internal data directory, then restart the app.
+The first secret contains the base64-encoded keystore. CI removes the temporary keystore after building. If no secrets are configured, CI uses a temporary debug key and labels the release as development. A partial configuration fails the build.
+
+For a local signed release, set THREADBLOOM_KEYSTORE, THREADBLOOM_STORE_PASSWORD, THREADBLOOM_KEY_ALIAS and THREADBLOOM_KEY_PASSWORD before running gradle :app:assembleRelease in android. Set THREADBLOOM_VERSION and THREADBLOOM_VERSION_CODE to override local version defaults.
+
+## Versioning
+
+Main builds use the latest stable version tag. Conventional feat commits increment minor, breaking changes increment major, and other changes increment patch. Android versionCode uses the Actions run number plus 1000. The release contains only ThreadBloom.apk. Old stable releases and tags are removed after the new APK is published and verified.
+
+## Development levels
+
+For a debug installation, validate the level with thread-tools, then copy it into internal storage and restart the app.
 
 ```sh
 adb shell "run-as io.github.rkfsociety.threadbloom sh -c 'cat > custom-level.json'" < level.json
 ```
 
-Remove custom-level.json with run-as to return to bundled levels. Production builds need an Android document picker for user-facing import.
+Remove custom-level.json with run-as to return to bundled levels.

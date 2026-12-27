@@ -23,7 +23,11 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (signingStore) signingConfig signingConfigs.release
+            if (signingStore) {
+                signingConfig signingConfigs.release
+            } else if (System.getenv('THREADBLOOM_ALLOW_DEBUG_SIGNING') == 'true') {
+                signingConfig signingConfigs.debug
+            }
         }
     }
 }

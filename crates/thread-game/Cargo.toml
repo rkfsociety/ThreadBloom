@@ -11,8 +11,8 @@ crate-type = ["cdylib", "rlib"]
 thread-core.workspace = true
 serde_json.workspace = true
 serde.workspace = true
-wgpu = "24"
-winit = "0.30"
+wgpu = { version = "24", default-features = false, features = ["wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 android-activity = { version = "0.6", features = ["native-activity"] }
@@ -21,8 +21,4 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 thread-core.workspace = true
 serde_json.workspace = true
 serde.workspace = true
-wgpu = "24"
-winit = "0.30"
-bytemuck = { version = "1", features = ["derive"] }
-pollster = "0.4"
 naga = { version = "24", features = ["wgsl-in"] }

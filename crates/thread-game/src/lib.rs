@@ -1,10 +1,14 @@
 //! Android client. Platform-independent rules live in thread-core.
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 mod game;
 #[cfg(any(target_os = "android", test))]
 mod progress;
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
+mod renderer;
+#[cfg(target_os = "android")]
 mod spool;
+#[cfg(any(target_os = "android", test))]
+mod touch;
 
 #[cfg(target_os = "android")]
 #[no_mangle]

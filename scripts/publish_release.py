@@ -36,23 +36,24 @@ def main():
 
     output = Path("release-assets")
     output.mkdir(exist_ok=True)
-    debug = list(Path("artifacts/android-debug").glob("*.apk"))
-    release = list(Path("artifacts/android-release").glob("*.apk"))
-    if len(debug) != 1 or len(release) != 1:
-        raise ValueError("Expected exactly one debug and one release APK")
-    debug_name = "ThreadBloom-Android-debug.apk"
-    release_name = ("ThreadBloom-Android-unsigned.apk" if "unsigned" in release[0].name
-                    else "ThreadBloom-Android-release.apk")
-    shutil.copyfile(debug[0], output / debug_name)
-    shutil.copyfile(release[0], output / release_name)
-    files = [str(output / debug_name), str(output / release_name)]
+    apk = Path("artifacts/android-apk/ThreadBloom.apk")
+    if not apk.is_file() or apk.stat().st_size == 0:
+        raise ValueError("Expected a signed Android APK")
+    name = "ThreadBloom.apk"
+    shutil.copyfile(apk, output / name)
+    files = [str(output / name)]
+    mode = os.environ.get("SIGNING_MODE")
+    if mode not in {"production", "development"}:
+        raise ValueError("Unknown signing mode")
+    note = ("Signed with the configured release key." if mode == "production" else
+            "Development signature. This build uses a temporary debug key and may require uninstalling an earlier build.")
     existing = run("gh", "release", "view", tag, "--json", "isDraft", check=False)
     if existing.returncode == 0:
         if json.loads(existing.stdout)["isDraft"]:
             run("gh", "release", "upload", tag, *files, "--clobber")
     else:
         run("gh", "release", "create", tag, "--target", sha, "--draft", "--title",
-            f"ThreadBloom {tag}", "--generate-notes", *files)
+            f"ThreadBloom {tag}", "--notes", note, "--generate-notes", *files)
 
     def verify():
         pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
@@ -61,8 +62,8 @@ def main():
             raise RuntimeError("Release not found or ambiguous")
         data = matches[0]
         uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded"}
-        if not {debug_name, release_name} <= uploaded:
-            raise RuntimeError("Release assets are incomplete")
+        if uploaded != {name} or len(data["assets"]) != 1:
+            raise RuntimeError("Release must contain exactly one verified APK")
         return data
 
     data = verify()

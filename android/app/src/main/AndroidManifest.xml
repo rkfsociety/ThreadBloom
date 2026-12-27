@@ -3,7 +3,7 @@
     <application android:label="ThreadBloom" android:hasCode="false" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="android.app.NativeActivity" android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode"
-            android:screenOrientation="unspecified">
+            android:screenOrientation="portrait">
             <meta-data android:name="android.app.lib_name" android:value="thread_game" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

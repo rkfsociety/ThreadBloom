@@ -50,7 +50,7 @@ impl Spools {
             (0., 0.68),
         ];
         let mut vertices = Vec::new();
-        const SIDES: usize = 48;
+        const SIDES: usize = 24;
         for (i, pair) in profile.windows(2).enumerate() {
             let (r0, y0) = pair[0];
             let (r1, y1) = pair[1];
@@ -95,7 +95,7 @@ impl Spools {
                         attributes: &wgpu::vertex_attr_array![3 => Float32x3, 4 => Float32x3, 5 => Float32x2],
                     },
                     wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<crate::game::Instance>() as u64,
+                        array_stride: std::mem::size_of::<crate::renderer::Instance>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4],
                     },
