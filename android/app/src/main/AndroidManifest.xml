@@ -2,7 +2,7 @@
     <uses-feature android:name="android.hardware.vulkan.level" android:required="false" android:version="1" />
     <application android:label="ThreadBloom" android:icon="@mipmap/launcher" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".BloomActivity" android:launchMode="singleTop" android:exported="true"
-            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:screenOrientation="portrait">
             <meta-data android:name="android.app.lib_name" android:value="thread_game" />
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />

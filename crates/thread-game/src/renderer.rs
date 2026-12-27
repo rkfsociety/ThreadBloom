@@ -3,12 +3,30 @@ use crate::{
     play::{self, Animation, Phase},
     progress, spool,
 };
+use android_activity::{ndk::native_window::NativeWindow, AndroidAppWaker};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use thread_core::{Level, State, LEVEL_COUNT};
-use winit::window::Window;
+use wgpu::rwh::{
+    AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle,
+    WindowHandle,
+};
+
+struct AndroidWindow(NativeWindow);
+impl HasWindowHandle for AndroidWindow {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let handle = AndroidNdkWindowHandle::new(self.0.ptr().cast());
+        // The acquired NativeWindow owns this pointer for the handle's lifetime.
+        Ok(unsafe { WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+impl HasDisplayHandle for AndroidWindow {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::android())
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -28,7 +46,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) celebration: Option<f32>,
 }
 pub(crate) struct Gpu {
-    pub(crate) window: Arc<Window>,
+    pub(crate) window: NativeWindow,
+    pub(crate) dirty: Arc<AtomicBool>,
+    pub(crate) wake: AndroidAppWaker,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -45,13 +65,15 @@ pub(crate) struct Gpu {
     pub(crate) lost: Arc<AtomicBool>,
 }
 impl Gpu {
-    pub(crate) async fn new(window: Arc<Window>) -> Self {
-        let size = window.inner_size();
+    pub(crate) async fn new(window: NativeWindow, wake: AndroidAppWaker) -> Self {
+        let (width, height) = (window.width().max(1) as u32, window.height().max(1) as u32);
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
             ..Default::default()
         });
-        let surface = instance.create_surface(window.clone()).expect("surface");
+        let surface = instance
+            .create_surface(AndroidWindow(window.clone()))
+            .expect("surface");
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
@@ -77,16 +99,19 @@ impl Gpu {
             .expect("GPU device");
         let lost = Arc::new(AtomicBool::new(false));
         let lost_signal = lost.clone();
-        let wake = window.clone();
+        let dirty = Arc::new(AtomicBool::new(true));
+        let wake_signal = wake.clone();
+        let dirty_signal = dirty.clone();
         device.set_device_lost_callback(move |reason, message| {
             if reason == wgpu::DeviceLostReason::Unknown {
                 eprintln!("GPU device lost: {message}");
                 lost_signal.store(true, Ordering::Release);
-                wake.request_redraw();
+                dirty_signal.store(true, Ordering::Release);
+                wake_signal.wake();
             }
         });
         let config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .get_default_config(&adapter, width, height)
             .expect("surface configuration");
         surface.configure(&device, &config);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -114,6 +139,8 @@ impl Gpu {
         let instances = Self::instance_buffer(&device, capacity);
         Self {
             window,
+            dirty,
+            wake,
             surface,
             device,
             queue,
@@ -127,6 +154,10 @@ impl Gpu {
             spools,
             lost,
         }
+    }
+    pub(crate) fn request_redraw(&self) {
+        self.dirty.store(true, Ordering::Release);
+        self.wake.wake();
     }
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
@@ -665,7 +696,7 @@ impl Gpu {
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 std::mem::swap(&mut instances, &mut self.frame_instances);
                 self.surface.configure(&self.device, &self.config);
-                self.window.request_redraw();
+                self.request_redraw();
                 return;
             }
             Err(error) => {

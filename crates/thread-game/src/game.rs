@@ -5,20 +5,8 @@ use crate::{
     renderer::{Gpu, Scene},
     touch::TapTracker,
 };
-use std::{
-    path::PathBuf,
-    sync::{atomic::Ordering, Arc},
-};
+use std::{path::PathBuf, sync::atomic::Ordering};
 use thread_core::{builtin_level, Level, State, LEVEL_COUNT};
-#[cfg(target_os = "android")]
-use winit::event_loop::EventLoop;
-use winit::{
-    application::ApplicationHandler,
-    dpi::PhysicalPosition,
-    event::{TouchPhase, WindowEvent},
-    event_loop::ActiveEventLoop,
-    window::{Window, WindowId},
-};
 
 struct Game {
     level: Level,
@@ -175,14 +163,14 @@ impl Game {
     }
     fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
-            gpu.window.request_redraw();
+            gpu.request_redraw();
         }
     }
-    fn click(&mut self, p: PhysicalPosition<f64>) {
+    fn click(&mut self, p: [f64; 2]) {
         let Some(gpu) = &self.gpu else { return };
 
-        let nx = 2. * p.x as f32 / gpu.config.width as f32 - 1.;
-        let ny = 1. - 2. * p.y as f32 / gpu.config.height as f32;
+        let nx = 2. * p[0] as f32 / gpu.config.width as f32 - 1.;
+        let ny = 1. - 2. * p[1] as f32 / gpu.config.height as f32;
         if let Some(button) = play::toolbar_hit(nx, ny) {
             if self.menu && button < 2 {
                 return;
@@ -287,138 +275,217 @@ struct App {
     celebration: Option<std::time::Instant>,
     pacing: play::FramePacing,
 }
-impl ApplicationHandler for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.game.receive_import();
-        if self.game.gpu.is_some() {
-            return;
+
+impl App {
+    fn frame(&mut self) {
+        if self
+            .game
+            .gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.lost.load(Ordering::Acquire))
+        {
+            if let Some(old) = self.game.gpu.take() {
+                let window = old.window.clone();
+                let wake = old.wake.clone();
+                drop(old);
+                self.game.gpu = Some(pollster::block_on(Gpu::new(window, wake)));
+            }
         }
-        let attrs = Window::default_attributes().with_title("ThreadBloom");
-        let window = Arc::new(event_loop.create_window(attrs).expect("window"));
-        self.game.gpu = Some(pollster::block_on(Gpu::new(window)));
-        self.game.redraw();
-    }
-    fn suspended(&mut self, _: &ActiveEventLoop) {
-        self.game.gpu = None;
-        self.game.taps.clear();
-        self.last_frame = None;
-    }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        match event {
-            WindowEvent::Focused(true) => self.game.receive_import(),
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(s) => {
-                if let Some(gpu) = &mut self.game.gpu {
-                    gpu.resize(s.width, s.height);
-                    gpu.window.request_redraw();
-                }
+        let now = std::time::Instant::now();
+        let continuous = self.last_frame.is_some();
+        let elapsed = self
+            .last_frame
+            .replace(now)
+            .map(|last| (now - last).as_secs_f32());
+        if continuous {
+            if let Some((mean, worst)) = elapsed.and_then(|dt| self.pacing.sample(dt)) {
+                eprintln!(
+                    "ThreadBloom frame pacing: mean {:.2} ms, worst {:.2} ms",
+                    mean * 1000.,
+                    worst * 1000.
+                );
             }
-            WindowEvent::Touch(t) => {
-                let position = [t.location.x, t.location.y];
-                let scale = self
-                    .game
-                    .gpu
-                    .as_ref()
-                    .map_or(1., |gpu| gpu.window.scale_factor());
-                let slop = 12. * scale;
-                match t.phase {
-                    TouchPhase::Started => self.game.taps.start(t.id, position),
-                    TouchPhase::Moved => self.game.taps.moved(t.id, position, slop),
-                    TouchPhase::Ended => {
-                        if let Some([x, y]) = self.game.taps.end(t.id, position, slop) {
-                            self.game.click(PhysicalPosition::new(x, y));
-                        }
-                    }
-                    TouchPhase::Cancelled => self.game.taps.cancel(t.id),
-                }
+        }
+        let dt = elapsed.unwrap_or(1. / 60.).min(0.05);
+        let was_animating = self.game.animation.is_some();
+        self.game.tick(dt);
+        if was_animating && self.game.animation.is_none() && self.game.state.won() {
+            self.celebration = Some(now);
+        }
+        let celebration = self.celebration.and_then(|start| {
+            let t = (now - start).as_secs_f32() / 1.2;
+            (t < 1.).then_some(t)
+        });
+        if celebration.is_none() {
+            self.celebration = None;
+        }
+        if self.game.animation.is_none() && celebration.is_none() {
+            self.last_frame = None;
+        }
+        if let Some(gpu) = &mut self.game.gpu {
+            gpu.dirty.store(false, Ordering::Release);
+            if continuous {
+                gpu.quality.sample(dt);
             }
-            WindowEvent::RedrawRequested => {
-                if self
-                    .game
-                    .gpu
-                    .as_ref()
-                    .is_some_and(|gpu| gpu.lost.load(Ordering::Acquire))
-                {
-                    if let Some(old) = self.game.gpu.take() {
-                        let window = old.window.clone();
-                        drop(old);
-                        self.game.gpu = Some(pollster::block_on(Gpu::new(window)));
+            gpu.render(Scene {
+                level: &self.game.level,
+                state: &self.game.state,
+                animation: self.game.animation.as_ref(),
+                russian: self.game.russian,
+                menu: self.game.menu.then_some(&self.game.progress),
+                tutorial: self.game.tutorial,
+                celebration,
+                completion: (self.game.state.won()
+                    && self.game.animation.is_none()
+                    && !self.game.menu
+                    && self.game.tutorial.is_none())
+                .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
+            });
+        }
+    }
+
+    fn input(&mut self, app: &android_activity::AndroidApp, slop: f64) {
+        use android_activity::{
+            input::{InputEvent, MotionAction},
+            InputStatus,
+        };
+        let Ok(mut events) = app.input_events_iter() else {
+            return;
+        };
+        while events.next(|event| {
+            let InputEvent::MotionEvent(motion) = event else {
+                return InputStatus::Unhandled;
+            };
+            match motion.action() {
+                MotionAction::Down | MotionAction::PointerDown => {
+                    let p = motion.pointer_at_index(motion.pointer_index());
+                    self.game
+                        .taps
+                        .start(p.pointer_id() as u64, [p.x() as f64, p.y() as f64]);
+                }
+                MotionAction::Up | MotionAction::PointerUp => {
+                    let p = motion.pointer_at_index(motion.pointer_index());
+                    if let Some(pos) = self.game.taps.end(
+                        p.pointer_id() as u64,
+                        [p.x() as f64, p.y() as f64],
+                        slop,
+                    ) {
+                        self.game.click(pos);
                     }
                 }
-                let now = std::time::Instant::now();
-                let continuous = self.last_frame.is_some();
-                let elapsed = self
-                    .last_frame
-                    .replace(now)
-                    .map(|last| (now - last).as_secs_f32());
-                if continuous {
-                    if let Some((mean, worst)) = elapsed.and_then(|dt| self.pacing.sample(dt)) {
-                        eprintln!(
-                            "ThreadBloom frame pacing: mean {:.2} ms, worst {:.2} ms",
-                            mean * 1000.,
-                            worst * 1000.
+                MotionAction::Move => {
+                    for p in motion.pointers() {
+                        self.game.taps.moved(
+                            p.pointer_id() as u64,
+                            [p.x() as f64, p.y() as f64],
+                            slop,
                         );
                     }
                 }
-                let dt = elapsed.unwrap_or(1. / 60.).min(0.05);
-                let was_animating = self.game.animation.is_some();
-                self.game.tick(dt);
-                if was_animating && self.game.animation.is_none() && self.game.state.won() {
-                    self.celebration = Some(now);
-                }
-                let celebration = self.celebration.and_then(|start| {
-                    let t = (now - start).as_secs_f32() / 1.2;
-                    (t < 1.).then_some(t)
-                });
-                if celebration.is_none() {
-                    self.celebration = None;
-                }
-                if self.game.animation.is_none() {
-                    self.last_frame = None;
-                }
-                if let Some(gpu) = &mut self.game.gpu {
-                    if continuous {
-                        gpu.quality.sample(dt);
+                MotionAction::Cancel => {
+                    for p in motion.pointers() {
+                        self.game.taps.cancel(p.pointer_id() as u64);
                     }
-                    let animation = self.game.animation.as_ref();
-                    gpu.render(Scene {
-                        level: &self.game.level,
-                        state: &self.game.state,
-                        animation,
-                        russian: self.game.russian,
-                        menu: self.game.menu.then_some(&self.game.progress),
-                        tutorial: self.game.tutorial,
-                        celebration,
-                        completion: (self.game.state.won()
-                            && self.game.animation.is_none()
-                            && !self.game.menu
-                            && self.game.tutorial.is_none())
-                        .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
-                    });
-                    if animation.is_some() || celebration.is_some() {
-                        gpu.window.request_redraw();
-                    }
+                    self.game.taps.clear();
                 }
+                _ => return InputStatus::Unhandled,
             }
-            _ => {}
-        }
+            InputStatus::Handled
+        }) {}
     }
 }
+
 #[cfg(target_os = "android")]
 pub fn run(android_app: android_activity::AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-    let directory = android_app.internal_data_path();
-    let event_loop = EventLoop::builder()
-        .with_android_app(android_app)
-        .build()
-        .expect("event loop");
+    use android_activity::{MainEvent, PollEvent};
+    use std::time::Duration;
     let mut app = App {
-        game: Game::new(directory),
+        game: Game::new(android_app.internal_data_path()),
         last_frame: None,
         celebration: None,
         pacing: play::FramePacing::default(),
     };
-    event_loop.run_app(&mut app).expect("event loop");
+    let mut active = false;
+    let mut destroyed = false;
+    let wake = android_app.create_waker();
+    while !destroyed {
+        let dirty = app
+            .game
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.dirty.load(Ordering::Acquire));
+        let animating = app.game.animation.is_some() || app.celebration.is_some();
+        let timeout = if active && dirty {
+            Some(Duration::ZERO)
+        } else if active && animating {
+            let interval = Duration::from_secs_f64(1. / 60.);
+            Some(app.last_frame.map_or(Duration::ZERO, |last| {
+                interval.saturating_sub(last.elapsed())
+            }))
+        } else {
+            None
+        };
+        android_app.poll_events(timeout, |event| match event {
+            PollEvent::Main(MainEvent::InitWindow { .. }) => {
+                if let Some(window) = android_app.native_window() {
+                    app.game.gpu = Some(pollster::block_on(Gpu::new(window, wake.clone())));
+                    active = true;
+                    app.frame();
+                }
+            }
+            PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
+                app.game.gpu = None;
+                app.game.taps.clear();
+                app.last_frame = None;
+                active = false;
+            }
+            PollEvent::Main(MainEvent::WindowResized { .. }) => {
+                if let (Some(window), Some(gpu)) = (android_app.native_window(), &mut app.game.gpu)
+                {
+                    gpu.resize(window.width().max(0) as u32, window.height().max(0) as u32);
+                    gpu.request_redraw();
+                }
+            }
+            PollEvent::Main(MainEvent::RedrawNeeded { .. }) => {
+                if app.game.gpu.is_some() {
+                    app.frame();
+                }
+            }
+            PollEvent::Main(MainEvent::Resume { .. }) => {
+                active = true;
+                app.game.receive_import();
+                app.game.redraw();
+            }
+            PollEvent::Main(MainEvent::Pause) => {
+                active = false;
+                app.game.taps.clear();
+                app.last_frame = None;
+            }
+            PollEvent::Main(MainEvent::GainedFocus) => app.game.receive_import(),
+            PollEvent::Main(MainEvent::InputAvailable) => {
+                let density = android_app.config().density().unwrap_or(160) as f64 / 160.;
+                app.input(&android_app, 12. * density);
+            }
+            PollEvent::Main(MainEvent::Destroy) => {
+                app.game.gpu = None;
+                destroyed = true;
+            }
+            _ => {}
+        });
+        if !destroyed
+            && active
+            && app.game.gpu.is_some()
+            && (app
+                .game
+                .gpu
+                .as_ref()
+                .is_some_and(|g| g.dirty.load(Ordering::Acquire))
+                || app.game.animation.is_some()
+                || app.celebration.is_some())
+        {
+            app.frame();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -450,7 +517,7 @@ mod tests {
     fn tutorial_advances_after_a_settled_move() {
         let mut game = host_game();
         game.tutorial = Some(0);
-        game.click(PhysicalPosition::new(0., 0.));
+        game.click([0., 0.]);
         assert_eq!(game.tutorial, Some(0));
         game.advance_tutorial();
         assert_eq!(game.tutorial, Some(1));

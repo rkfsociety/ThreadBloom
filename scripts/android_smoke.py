@@ -47,10 +47,10 @@ def tap(x, y, delay=1):
     time.sleep(delay)
 
 
-def capture():
+def capture(width=720, height=1440):
     raw = adb("exec-out", "screencap")
     w, h, fmt = struct.unpack_from("<III", raw)
-    if (w, h) != (720, 1440) or fmt not in (1, 2):
+    if (w, h) != (width, height) or fmt not in (1, 2):
         raise RuntimeError(f"Unexpected screen {w}x{h} format {fmt}")
     return raw[-w*h*4:]
 
@@ -217,6 +217,25 @@ def main():
     time.sleep(1)
     start()
     check("resumed", False)
+    # Exercise native window resizing and Activity destruction/recreation.
+    # The game must still render and retain its settled campaign moves.
+    try:
+        adb("shell", "wm", "size", "360x640")
+        adb("shell", "wm", "density", "140")
+        time.sleep(5)
+        small = capture(360, 640)
+        if len(set(small[::4096])) < 10:
+            raise RuntimeError("Small surface did not render")
+        (OUT / "small.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    finally:
+        adb("shell", "wm", "size", "720x1440")
+        adb("shell", "wm", "density", "280")
+        time.sleep(5)
+    check("resized", False)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.BloomActivity",
+        "-f", "0x10008000")
+    time.sleep(4)
+    check("recreated", False)
 
 
 if __name__ == "__main__":

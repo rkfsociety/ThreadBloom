@@ -12,7 +12,6 @@ thread-core.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 wgpu = { version = "24", default-features = false, features = ["wgsl"] }
-winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 android-activity = { version = "0.6", features = ["native-activity"] }

@@ -15,7 +15,7 @@ Android is the sole game target. The host Rust build runs tests and development 
 
 ## Android client
 
-The manifest locks the game to portrait. BloomActivity hides system bars on focus and inherits NativeActivity, which forwards lifecycle and touch events to winit. The game accepts one pointer at a time, ignores additional fingers and cancels taps after a drag or suspension. Drag tolerance uses device scale. The rack and hit tests share portrait coordinates. No picture taps select stitches.
+The manifest locks the game to portrait. BloomActivity hides system bars on focus and inherits NativeActivity. The client polls android-activity directly, handles native window changes synchronously, and returns on Destroy so Android can recreate the Activity. The game accepts one pointer at a time, ignores additional fingers and cancels taps after a drag or suspension. Drag tolerance uses device scale. The rack and hit tests share portrait coordinates. No picture taps select stitches.
 
 Game state owns undo history, tutorial, level selection, completion and progress. The renderer reads settled column stacks and interpolates only the column in flight. Progress is stored in the app's internal data directory. The renderer owns the surface, device, pipelines and reusable instance buffer. Suspension releases the surface and resumption recreates it.
 
