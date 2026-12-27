@@ -79,6 +79,38 @@ pub(crate) struct Gpu {
     pub(crate) lost: Arc<AtomicBool>,
 }
 impl Gpu {
+    fn backdrop(instances: &mut Vec<Instance>, theme: &str, aspect: f32) {
+        let (base, accent, motif) = match theme {
+            "lavender" => ([0.79, 0.76, 0.92, 1.], [0.48, 0.42, 0.71, 0.34], 13.),
+            "lagoon" => ([0.70, 0.88, 0.91, 1.], [0.32, 0.63, 0.71, 0.36], 14.),
+            "dawn" => ([0.94, 0.80, 0.82, 1.], [0.78, 0.38, 0.49, 0.38], 12.),
+            _ => ([0.78, 0.90, 0.77, 1.], [0.46, 0.64, 0.39, 0.38], 15.),
+        };
+        instances.push(Instance {
+            position: [0., 0.],
+            color: base,
+            shape: [9., 1., 1., 0.],
+        });
+        // Keep motifs in the margins and use screen-space dimensions on every device.
+        for i in 0..14 {
+            let side = if i % 2 == 0 { -1. } else { 1. };
+            let y = -0.94 + i as f32 * 0.145;
+            let r = 0.030 + (i % 3) as f32 * 0.008;
+            instances.push(Instance {
+                position: [side * (0.95 - (i % 3) as f32 * 0.015), y],
+                color: accent,
+                shape: [motif, r / aspect, r, 0.],
+            });
+            if motif == 12. {
+                instances.push(Instance {
+                    position: [side * (0.95 - r * 0.85 / aspect), y + r * 0.7],
+                    color: [0.44, 0.62, 0.46, 0.36],
+                    shape: [13., r * 0.56 / aspect, r * 0.56, 0.],
+                });
+            }
+        }
+    }
+
     pub(crate) async fn new(window: NativeWindow, wake: AndroidAppWaker) -> Self {
         let (width, height) = (window.width().max(1) as u32, window.height().max(1) as u32);
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -370,17 +402,11 @@ impl Gpu {
         let mut instances = std::mem::take(&mut self.frame_instances);
         instances.clear();
         let (center, size) = self.layout();
-        let theme = match level.theme.as_str() {
-            "dawn" => [0.98, 0.85, 0.82, 1.],
-            "lavender" => [0.89, 0.86, 0.97, 1.],
-            "lagoon" => [0.80, 0.93, 0.94, 1.],
-            _ => [0.88, 0.94, 0.86, 1.],
-        };
-        instances.push(Instance {
-            position: [0., 0.],
-            color: theme,
-            shape: [9., 1., 1., 0.],
-        });
+        Self::backdrop(
+            &mut instances,
+            &level.theme,
+            self.config.width as f32 / self.config.height as f32,
+        );
         // A thin fabric edge and diffuse shadow, not a heavy wooden frame.
         instances.push(Instance {
             position: [center[0], center[1] - 0.012],
@@ -557,7 +583,7 @@ impl Gpu {
             let mut color = rgb(level.palette[id as usize]);
             if !unlocked {
                 for channel in &mut color[..3] {
-                    *channel = *channel * 0.65 + 0.18;
+                    *channel = *channel * 0.82 + 0.08;
                 }
             }
             self.spool_scratch.push(Instance {
@@ -670,18 +696,14 @@ impl Gpu {
         }
         use play::{MenuAction, Screen};
         if screen != Screen::Playing {
-            instances.push(Instance {
-                position: [0., 0.],
-                color: [0.94, 0.86, 0.88, 1.],
-                shape: [9., 1., 1., 0.],
-            });
+            Self::backdrop(&mut instances, "dawn", aspect);
             match screen {
                 Screen::Home => {
                     // A woven flower emblem anchors the title screen.
                     instances.push(Instance {
                         position: [0., 0.61],
                         color: [0.75, 0.43, 0.52, 1.],
-                        shape: [12., 0.21 / aspect, 0.21, 0.],
+                        shape: [16., 0.21 / aspect, 0.21, 0.],
                     });
                     self.label(
                         &mut instances,

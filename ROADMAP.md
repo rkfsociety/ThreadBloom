@@ -167,7 +167,10 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   position-based thread motion. Keep spool geometry and scale uniform.
 - [x] Exercise campaign witnesses, client replay, shader validation and save
   migration in host tests.
-- [ ] Review the new Android smoke screenshots and consecutive winding frames.
-- [ ] Verify the production signature, in-place upgrade and published APK
+- [x] Review Android smoke screenshots and consecutive winding frames from
+  [run 52188364938](https://github.com/rkfsociety/ThreadBloom/actions/runs/52188364938).
+- [x] Verify the production signature, in-place upgrade and published APK
   digest in the release workflow.
+- [x] Refine small-scale yarn contrast, increase UI glyph resolution and draw
+  theme-specific margin motifs separately after reviewing the screenshots.
 - [ ] Verify smoothness and visual quality on physical Android devices.

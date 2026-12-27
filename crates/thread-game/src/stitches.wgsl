@@ -38,10 +38,43 @@ struct Vertex {
     var c = in.color.rgb;
     if in.kind > 10.5 && in.kind < 11.5 {
         let glyph = u32(in.pattern + 0.5);
-        let tile = vec2<f32>(f32(glyph % 16u) * 40., f32(glyph / 16u) * 48.);
-        let uv = (tile + vec2((p.x+1.)*20., (1.-p.y)*24.)) / vec2(640.,528.);
+        let tile = vec2<f32>(f32(glyph % 16u) * 80., f32(glyph / 16u) * 96.);
+        let uv = (tile + vec2((p.x+1.)*40., (1.-p.y)*48.)) / vec2(1280.,1056.);
         let alpha = textureSampleLevel(ui_font, ui_sampler, uv, 0.).r;
         return vec4(c, alpha);
+    } else if in.kind > 14.5 && in.kind < 15.5 {
+        // A pointed autumn leaf with a central vein.
+        let q = vec2(p.x + p.y*0.25, p.y);
+        let edge = abs(q.x) - (1.-abs(q.y))*0.72;
+        if edge > 0. || abs(q.y) > 1. { discard; }
+        let vein = 1.-smoothstep(0.018,0.06,abs(q.x));
+        c *= 0.84 + 0.13*q.y + 0.10*vein;
+        return vec4(c, in.color.a);
+    } else if in.kind > 13.5 && in.kind < 14.5 {
+        // Curved bands of water along the edges of the screen.
+        let wave = p.y - 0.26*sin(p.x*3.1);
+        let edge = (1.-smoothstep(0.70,0.98,abs(p.x))) *
+            (1.-smoothstep(0.55,0.82,abs(wave)));
+        let bands = 0.70 + 0.30*cos(wave*12.);
+        return vec4(c, in.color.a*edge*bands);
+    } else if in.kind > 12.5 && in.kind < 13.5 {
+        let q = vec2(p.x + 0.30*p.y, p.y);
+        let d = length(vec2(q.x*1.65, q.y));
+        let edge = 1.-smoothstep(0.92,1.,d);
+        let vein = 1.-smoothstep(0.02,0.07,abs(q.x));
+        c *= 0.80 + 0.18*(1.-d) + 0.13*vein;
+        return vec4(c, in.color.a*edge);
+    } else if in.kind > 15.5 {
+        // Embroidered flower logo with a raised center and petal ribs.
+        let r = length(p);
+        let a = atan2(p.y,p.x);
+        let petals = 0.67+0.25*cos(5.*a);
+        let edge = 1.-smoothstep(petals-0.012,petals+0.012,r);
+        let rib = pow(max(0.,cos(5.*a)),8.)*smoothstep(0.16,0.55,r);
+        let thread = 0.035*sin(r*110.+a*4.);
+        c *= 0.76 + 0.20*(1.-r) + 0.13*rib + thread;
+        if r < 0.16 { c = vec3(0.91,0.65,0.25)*(0.82+0.18*(1.-r/0.16)); }
+        return vec4(c, edge);
     } else if in.kind > 11.5 {
         let r = length(p);
         let angle = atan2(p.y, p.x);
@@ -80,25 +113,8 @@ struct Vertex {
         let grain = 0.06 * cos(atan2(p.y, p.x) * 32.);
         c = mix(vec3(0.59,0.51,0.46), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
-        // Soft dyed fabric with sparse flowers and leaves along its edges.
-        c *= 0.94 + 0.08*p.y + 0.008*sin(p.x*190.)*sin(p.y*160.);
-        for (var k = 0u; k < 12u; k++) {
-            let f = f32(k);
-            let side = select(-1.,1., (k % 2u) == 0u);
-            let center = vec2(side*(0.89+0.06*sin(f*2.7)), -0.94+f*0.17);
-            let q = (p-center)*vec2(0.49,1.);
-            let r = length(q);
-            let a = atan2(q.y,q.x);
-            let radius = 0.037+0.014*cos(5.*a+f);
-            let flower = (1.-smoothstep(radius-0.004,radius+0.004,r))*0.25;
-            c = mix(c,vec3(0.76,0.38,0.47),flower);
-            let pollen = (1.-smoothstep(0.007,0.012,r))*0.38;
-            c = mix(c,vec3(0.92,0.65,0.25),pollen);
-            let leaf = (p-center-vec2(-side*0.06,0.04))*vec2(0.49,1.);
-            let l = vec2(leaf.x+side*leaf.y*0.6,leaf.y);
-            let mask = 1.-smoothstep(0.85,1.05,length(l*vec2(48.,95.)));
-            c = mix(c,vec3(0.38,0.58,0.45),mask*0.20);
-        }
+        // The small decorative motifs are drawn separately, at their own size.
+        c *= 0.91 + 0.07*p.y + 0.035*(1.-dot(p,p)*0.5);
     } else if in.kind > 5.5 {
         let q = abs(p)-vec2(0.82,0.82);
         let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);

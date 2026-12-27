@@ -1,8 +1,8 @@
 //! Metrics for the antialiased Noto Sans UI atlas.
 include!("font_metrics.rs");
 
-pub const WIDTH: u32 = 640;
-pub const HEIGHT: u32 = 528;
+pub const WIDTH: u32 = 1280;
+pub const HEIGHT: u32 = 1056;
 pub const ATLAS: &[u8] = include_bytes!("../../../assets/fonts/ui-atlas.bin");
 
 pub fn index(ch: char) -> usize {

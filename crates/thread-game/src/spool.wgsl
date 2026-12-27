@@ -51,7 +51,7 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let rim = pow(1. - abs(n.z), 3.);
     let spec = pow(max(dot(n, normalize(vec3(-0.25, 0.35, -1.))), 0.), 24.);
     let light = 0.68 + 0.32 * key;
-    var color = mix(v.tint.rgb, vec3(0.95,0.89,0.83), 0.08);
+    var color = v.tint.rgb;
     if v.material.x > 1.5 {
         color = vec3(0.35,0.27,0.21);
     } else if v.material.x < 0.5 {
@@ -60,17 +60,18 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         color = vec3(0.90, 0.79, 0.66) * (0.98 + 0.025 * grain);
         color += vec3(0.07, 0.055, 0.04) * spec;
     } else {
-        // Soft cotton helix and cross-twist, filtered at small pixel sizes.
+        // Distinct cotton wraps remain visible even on the small rack spools.
         let angle = atan2(v.local.z, v.local.x);
-        let strand = v.material.y * 115. - angle * 2.;
-        let detail = 1. - smoothstep(0.8, 3.2, fwidth(strand));
-        let twist = cos(angle * 17. + v.material.y * 180.) * detail;
-        let fiber = (0.88 + 0.15 * cos(strand) * detail + 0.04 * twist);
+        let strand = v.material.y * 48. - angle;
+        let detail = 1. - smoothstep(1.0, 4.0, fwidth(strand));
+        let twist = cos(angle * 13. + v.material.y * 95.) * detail;
+        let ridge = 0.5 + 0.5*cos(strand);
+        let fiber = 0.76 + 0.29*sqrt(ridge)*detail + 0.15*(1.-detail) + 0.045*twist;
         let height = (v.material.y + 0.60) / 1.20;
-        let ridge = exp(-pow((height-0.98)*30.,2.));
-        color = color * fiber * 1.08
-            + vec3(0.04,0.035,0.03)*ridge*detail
-            + color * rim * 0.08;
+        let lip = exp(-pow((height-0.98)*30.,2.));
+        color = color * fiber * 1.12
+            + vec3(0.045,0.036,0.025)*lip*detail
+            + color * rim * 0.06;
     }
     return vec4(color * light, v.tint.a);
 }
