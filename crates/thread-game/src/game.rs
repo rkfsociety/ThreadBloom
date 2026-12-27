@@ -19,6 +19,7 @@ struct Game {
     progress: progress::Progress,
     directory: Option<PathBuf>,
     menu: bool,
+    menu_page: usize,
     tutorial: Option<usize>,
     custom: bool,
     feedback: Option<play::Feedback>,
@@ -69,6 +70,7 @@ impl Game {
             progress,
             directory,
             menu: false,
+            menu_page: 0,
             tutorial,
             custom,
             feedback: None,
@@ -193,6 +195,7 @@ impl Game {
                 1 => self.undo(),
                 2 => {
                     self.menu = !self.menu;
+                    self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
                     self.redraw();
                 }
                 3 => {
@@ -209,8 +212,16 @@ impl Game {
             if play::menu_close_hit(nx, ny) {
                 self.menu = false;
                 self.redraw();
-            } else if let Some(i) = play::menu_hit(LEVEL_COUNT, nx, ny) {
-                self.select_level(i);
+            } else if let Some(delta) = play::menu_page_hit(nx, ny) {
+                self.menu_page = (self.menu_page as i32 + delta)
+                    .clamp(0, ((LEVEL_COUNT - 1) / play::MENU_PAGE_SIZE) as i32)
+                    as usize;
+                self.redraw();
+            } else if let Some(i) = play::menu_hit(play::MENU_PAGE_SIZE, nx, ny) {
+                let index = self.menu_page * play::MENU_PAGE_SIZE + i;
+                if index < LEVEL_COUNT {
+                    self.select_level(index);
+                }
             }
             return;
         }
@@ -221,6 +232,7 @@ impl Game {
                         self.select_level(next);
                     } else {
                         self.menu = true;
+                        self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
                         self.redraw();
                     }
                 } else if (-0.92..-0.63).contains(&ny) {
@@ -368,7 +380,10 @@ impl App {
                 state: &self.game.state,
                 animation: self.game.animation.as_ref(),
                 russian: self.game.russian,
-                menu: self.game.menu.then_some(&self.game.progress),
+                menu: self
+                    .game
+                    .menu
+                    .then_some((&self.game.progress, self.game.menu_page)),
                 tutorial: self.game.tutorial,
                 feedback: self.game.feedback,
                 transition: self.game.transition,
@@ -558,6 +573,7 @@ mod tests {
             progress: progress::load(&None),
             directory: None,
             menu: false,
+            menu_page: 0,
             tutorial: None,
             custom: false,
             feedback: None,

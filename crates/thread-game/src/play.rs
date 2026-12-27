@@ -42,6 +42,18 @@ pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
 }
 
 /// Two-column level picker. Rendering and input share these bounds.
+pub const MENU_PAGE_SIZE: usize = 8;
+pub fn menu_page_hit(x: f32, y: f32) -> Option<i32> {
+    if (y + 0.79).abs() < 0.075 {
+        if (x + 0.76).abs() < 0.18 {
+            return Some(-1);
+        }
+        if (x - 0.76).abs() < 0.18 {
+            return Some(1);
+        }
+    }
+    None
+}
 pub fn menu_cell(i: usize) -> [f32; 2] {
     [
         if i.is_multiple_of(2) { -0.48 } else { 0.48 },
@@ -322,6 +334,10 @@ mod tests {
 
     #[test]
     fn picker_and_picture_fit_portrait_surfaces() {
+        assert_eq!(MENU_PAGE_SIZE, 8);
+        assert_eq!(menu_page_hit(-0.76, -0.79), Some(-1));
+        assert_eq!(menu_page_hit(0.76, -0.79), Some(1));
+        assert_eq!(menu_page_hit(0., -0.79), None);
         assert_eq!(TUTORIAL_TAPS, [0, 1, 8]);
         for i in 0..thread_core::LEVEL_COUNT {
             let [x, y] = menu_cell(i);

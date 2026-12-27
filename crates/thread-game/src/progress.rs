@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use thread_core::{Level, State, LEVEL_COUNT};
 
@@ -14,9 +14,11 @@ pub struct Progress {
     pub moves: Vec<usize>,
     /// Unfinished or completed runs in other campaign levels.
     pub saved_moves: BTreeMap<usize, Vec<usize>>,
+    pub completed: BTreeSet<usize>,
 }
 impl Progress {
     pub fn complete(&mut self) {
+        self.completed.insert(self.current);
         self.unlocked = self.unlocked.max((self.current + 2).min(LEVEL_COUNT));
     }
     pub fn next_level(&self) -> Option<usize> {
@@ -33,6 +35,7 @@ impl Default for Progress {
             tutorial_done: false,
             moves: Vec::new(),
             saved_moves: BTreeMap::new(),
+            completed: BTreeSet::new(),
         }
     }
 }
@@ -51,11 +54,20 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
     let json = directory
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p.join("progress.json")).ok());
+    let legacy = json
+        .as_ref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .is_some_and(|v| v.get("completed").is_none());
     let mut progress: Progress = json
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
     progress.current = progress.current.min(progress.unlocked - 1);
+    if legacy {
+        progress
+            .completed
+            .extend(0..progress.unlocked.saturating_sub(1));
+    }
     progress
 }
 pub fn save(directory: &Option<PathBuf>, progress: &Progress) {
@@ -113,6 +125,7 @@ mod tests {
                 tutorial_done: true,
                 moves: vec![0, 1],
                 saved_moves: BTreeMap::new(),
+                completed: BTreeSet::new(),
             },
         );
         let saved = load(&path);

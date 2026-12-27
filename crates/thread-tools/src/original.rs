@@ -131,6 +131,86 @@ fn art(design: &str, x: f32, y: f32, ix: usize, iy: usize) -> usize {
                 }
             }
         }
+        "moonrise" => {
+            if ellipse(x, y, -0.10, -0.30, 0.39, 0.39) && !ellipse(x, y, 0.06, -0.40, 0.33, 0.33) {
+                c = 2;
+            }
+            for (cx, top) in [(-0.65, -0.05), (-0.08, 0.02), (0.53, -0.18)] {
+                if y > top + (x - cx).abs() * 1.3 && y < 0.62 {
+                    c = if y < top + 0.15 {
+                        4
+                    } else if x < cx {
+                        3
+                    } else {
+                        5
+                    };
+                }
+            }
+            if y > 0.60 {
+                c = if (ix + iy * 2) % 9 < 3 { 4 } else { 1 };
+            }
+        }
+        "mushroom" => {
+            if ellipse(x, y, 0.0, 0.56, 0.80, 0.18) {
+                c = 1;
+            }
+            if ellipse(x, y, 0.0, 0.22, 0.22, 0.46) {
+                c = 4;
+            }
+            if ellipse(x, y, 0.0, -0.13, 0.72, 0.48) && y < 0.04 {
+                c = 3;
+                for (a, b) in [(-0.40, -0.19), (-0.13, -0.40), (0.22, -0.30), (0.46, -0.10)] {
+                    if ellipse(x, y, a, b, 0.10, 0.075) {
+                        c = 2;
+                    }
+                }
+            }
+            if y > 0.39 && y < 0.65 && (x.abs() - 0.63).abs() < (y - 0.37) * 0.45 {
+                c = 5;
+            }
+        }
+        "sailfish" => {
+            if y > 0.48 + 0.08 * (x * 9.).sin() {
+                c = 1;
+            }
+            let u = (x + y) * 0.707;
+            let v = (y - x) * 0.707;
+            if u > 0.35
+                && u < 0.85
+                && v.abs() < (u - 0.32) * 0.8
+                && (u < 0.67 || v.abs() > (u - 0.67) * 0.6)
+            {
+                c = 3;
+            }
+            if ellipse(u, v, -0.10, 0., 0.53, 0.23) {
+                c = if v > 0.03 { 4 } else { 2 };
+            }
+            if u > -0.24 && u < 0.28 && v < -0.12 && v > -0.45 + (u + 0.02).abs() * 0.8 {
+                c = 3;
+            }
+            if ellipse(u, v, -0.45, -0.05, 0.055, 0.055) {
+                c = 5;
+            }
+        }
+        "orchid" => {
+            for a in 0..5 {
+                let t = a as f32 * std::f32::consts::TAU / 5. - 1.57;
+                let u = (x * t.cos() + (y + 0.08) * t.sin()) - 0.34;
+                let v = -x * t.sin() + (y + 0.08) * t.cos();
+                if ellipse(u, v, 0., 0., 0.38, 0.22) {
+                    c = if v.abs() < 0.035 { 4 } else { 3 };
+                }
+            }
+            if ellipse(x, y, 0., 0.02, 0.18, 0.24) {
+                c = 2;
+            }
+            if ellipse(x, y, 0., 0.09, 0.09, 0.10) {
+                c = 5;
+            }
+            if y > 0.54 && x.abs() < 0.045 {
+                c = 1;
+            }
+        }
         _ => unreachable!(),
     }
     c
@@ -160,6 +240,22 @@ pub fn generate(design: &str) -> Result<Level, String> {
         "garden" => (
             "Moon Garden",
             [0x25294f, 0x38766e, 0xffc463, 0xe878a8, 0xf3dfa3, 0x509b7c],
+        ),
+        "moonrise" => (
+            "Alpine Moon",
+            [0x27365d, 0x225d72, 0xffcf70, 0x5577a0, 0xd4e7ef, 0x365574],
+        ),
+        "mushroom" => (
+            "Forest Toadstool",
+            [0x253d40, 0x39785d, 0xffe6ae, 0xd55348, 0xe5b579, 0x76ad71],
+        ),
+        "sailfish" => (
+            "Sailfish",
+            [0x173b59, 0x247e89, 0x9fe5dc, 0xf39648, 0x58b8cf, 0x292c50],
+        ),
+        "orchid" => (
+            "Orchid",
+            [0x332c51, 0x527b67, 0xffba57, 0xd46ca6, 0xf2a7d1, 0x8c456c],
         ),
         _ => return Err("unknown original design".into()),
     };
@@ -208,16 +304,36 @@ pub fn generate(design: &str) -> Result<Level, String> {
         "harbor" => 4,
         "lantern" => 5,
         "koi" => 6,
-        _ => 7,
+        "garden" => 7,
+        "moonrise" => 4,
+        "mushroom" => 5,
+        "sailfish" => 6,
+        _ => 8,
     };
     let obstacles = (0..gate_count)
         .map(|i| Obstacle {
-            rect: [
-                i as f32 / gate_count as f32,
-                0.,
-                1. / gate_count as f32,
-                0.30,
-            ],
+            rect: if matches!(design, "moonrise" | "sailfish") {
+                [
+                    i as f32 / gate_count as f32,
+                    0.20 + (i % 2) as f32 * 0.16,
+                    1. / gate_count as f32,
+                    0.16,
+                ]
+            } else if matches!(design, "mushroom" | "orchid") {
+                [
+                    i as f32 / gate_count as f32,
+                    0.12 + (i % 3) as f32 * 0.12,
+                    1. / gate_count as f32,
+                    0.12,
+                ]
+            } else {
+                [
+                    i as f32 / gate_count as f32,
+                    0.,
+                    1. / gate_count as f32,
+                    0.30,
+                ]
+            },
             unlock_after: vec![
                 ((SIDE * 3 / 4 + i % 4) * SIDE + (2 * i + 1) * SIDE / (2 * gate_count)) as u32,
             ],

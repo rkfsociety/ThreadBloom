@@ -49,7 +49,7 @@ cargo run -p thread-tools -- original harbor harbor.json
 Harbor, Lantern, Koi and Garden are original procedural pixel illustrations
 created in `crates/thread-tools/src/original.rs`. The generator constructs
 and verifies a playable rack. Reproduce each asset with
-`thread-tools original harbor|lantern|koi|garden OUTPUT`, selecting one
+`thread-tools original harbor|lantern|koi|garden|moonrise|mushroom|sailfish|orchid OUTPUT`, selecting one
 design per invocation.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.

@@ -505,10 +505,14 @@ impl Thread {
     }
 }
 
-pub const LEVEL_COUNT: usize = 8;
+pub const LEVEL_COUNT: usize = 12;
 
 pub fn builtin_level(index: usize) -> Level {
     let source = match index {
+        11 => include_str!("../../../assets/levels/orchid.json"),
+        10 => include_str!("../../../assets/levels/sailfish.json"),
+        9 => include_str!("../../../assets/levels/mushroom.json"),
+        8 => include_str!("../../../assets/levels/moonrise.json"),
         7 => include_str!("../../../assets/levels/garden.json"),
         6 => include_str!("../../../assets/levels/koi.json"),
         5 => include_str!("../../../assets/levels/lantern.json"),

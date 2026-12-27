@@ -40,7 +40,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) state: &'a State,
     pub(crate) animation: Option<&'a Animation>,
     pub(crate) russian: bool,
-    pub(crate) menu: Option<&'a progress::Progress>,
+    pub(crate) menu: Option<(&'a progress::Progress, usize)>,
     pub(crate) tutorial: Option<usize>,
     pub(crate) feedback: Option<play::Feedback>,
     pub(crate) transition: f32,
@@ -605,7 +605,7 @@ impl Gpu {
             }
         }
         let pixel = 0.012_f32.min(aspect * 0.0065);
-        if let Some(progress) = menu {
+        if let Some((progress, page)) = menu {
             instances.push(Instance {
                 position: [0., 0.],
                 color: [0.035, 0.085, 0.10, 1.],
@@ -615,8 +615,10 @@ impl Gpu {
             let px = pixel.min(0.85 * aspect / (label.chars().count() as f32 * 12.));
             let width = label.chars().count() as f32 * px * 12. / aspect;
             self.text(&mut instances, label, [-width / 2., 0.79], px, aspect);
-            for i in 0..LEVEL_COUNT {
-                let [x, y] = play::menu_cell(i);
+            for i in
+                page * play::MENU_PAGE_SIZE..((page + 1) * play::MENU_PAGE_SIZE).min(LEVEL_COUNT)
+            {
+                let [x, y] = play::menu_cell(i % play::MENU_PAGE_SIZE);
                 let color = if i < progress.unlocked {
                     [0.19, 0.29, 0.26, 1.]
                 } else {
@@ -666,6 +668,10 @@ impl Gpu {
                         "ФОНАРЬ",
                         "КОИ",
                         "ЛУНА",
+                        "ГОРЫ",
+                        "ГРИБ",
+                        "РЫБА",
+                        "ОРХИДЕЯ",
                     ]
                 } else {
                     [
@@ -677,9 +683,35 @@ impl Gpu {
                         "LANTERN",
                         "KOI",
                         "GARDEN",
+                        "ALPINE",
+                        "TOADSTOOL",
+                        "SAILFISH",
+                        "ORCHID",
                     ]
                 };
                 let number = format!("{} {}", i + 1, names[i]);
+                if progress.completed.contains(&i) {
+                    instances.push(Instance {
+                        position: [x, y + 0.125],
+                        color: [0.35, 0.80, 0.65, 1.],
+                        shape: [6., 0.30, 0.008, 0.],
+                    });
+                } else if let Some(moves) = if i == progress.current {
+                    Some(&progress.moves)
+                } else {
+                    progress.saved_moves.get(&i)
+                } {
+                    let fraction = (moves.len() as f32
+                        / thread_core::builtin_level(i).rack.len() as f32)
+                        .min(1.);
+                    if fraction > 0. {
+                        instances.push(Instance {
+                            position: [x - 0.30 + 0.30 * fraction, y + 0.125],
+                            color: [0.72, 0.53, 0.24, 1.],
+                            shape: [6., 0.30 * fraction, 0.008, 0.],
+                        });
+                    }
+                }
                 let px = 0.004_f32.min(0.74 * aspect / (12. * number.chars().count() as f32));
                 self.text(
                     &mut instances,
@@ -691,6 +723,25 @@ impl Gpu {
                     px,
                     aspect,
                 );
+            }
+            for (x, label, enabled) in [
+                (-0.76, "<", page > 0),
+                (0.76, ">", (page + 1) * play::MENU_PAGE_SIZE < LEVEL_COUNT),
+            ] {
+                if enabled {
+                    instances.push(Instance {
+                        position: [x, -0.79],
+                        color: [0.12, 0.24, 0.23, 1.],
+                        shape: [6., 0.18, 0.075, 0.],
+                    });
+                    self.text(
+                        &mut instances,
+                        if label == "<" { "PREV" } else { "NEXT" },
+                        [x - 0.13, -0.765],
+                        0.003,
+                        aspect,
+                    );
+                }
             }
             instances.push(Instance {
                 position: [0., -0.79],
