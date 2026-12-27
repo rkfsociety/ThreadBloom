@@ -430,6 +430,55 @@ pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, Stri
     })
 }
 
+/// Measurements along one verified solution. Dead ends count only alternatives
+/// that lose immediately after the forced winding, not deeper search failures.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PathMetrics {
+    pub decisions: usize,
+    pub legal_moves: usize,
+    pub immediate_dead_ends: usize,
+    pub pressure_steps: usize,
+    pub waiting_steps: usize,
+}
+
+pub fn analyze_path(level: &Level, path: &[usize]) -> Result<PathMetrics, String> {
+    level.validate()?;
+    let mut state = State::new(level);
+    let mut metrics = PathMetrics {
+        decisions: 0,
+        legal_moves: 0,
+        immediate_dead_ends: 0,
+        pressure_steps: 0,
+        waiting_steps: 0,
+    };
+    for &chosen in path {
+        if state.won() || state.lost(level) {
+            return Err("path continues after terminal state".into());
+        }
+        let mut legal = 0;
+        for i in 0..level.rack.len() {
+            if state.unlocked(level, i) {
+                let mut next = state.clone();
+                next.take(level, i)?;
+                legal += 1;
+                metrics.immediate_dead_ends += usize::from(next.lost(level));
+            }
+        }
+        metrics.decisions += 1;
+        metrics.legal_moves += legal;
+        let removed = state.removed.iter().filter(|&&v| v).count();
+        state.take(level, chosen)?;
+        metrics.waiting_steps +=
+            usize::from(state.removed.iter().filter(|&&v| v).count() == removed);
+        metrics.pressure_steps +=
+            usize::from(state.slots.iter().flatten().count() >= level.slots - 1);
+    }
+    if !state.won() {
+        return Err("path does not win".into());
+    }
+    Ok(metrics)
+}
+
 pub fn solve(level: &Level, budget: usize) -> Option<Vec<usize>> {
     solve_detailed(level, budget).ok()?.path
 }
@@ -665,6 +714,20 @@ mod tests {
             solve_detailed(&l, 10000).unwrap().status,
             SearchStatus::Unsolvable
         );
+    }
+    #[test]
+    fn path_metrics_count_alternatives_and_reject_incomplete_paths() {
+        let level = builtin_level(1);
+        let path = solve(&level, 100_000).unwrap();
+        let metrics = analyze_path(&level, &path).unwrap();
+        assert_eq!(metrics.decisions, path.len());
+        assert!(metrics.legal_moves >= path.len());
+        assert!(metrics.pressure_steps <= path.len());
+        assert!(metrics.waiting_steps <= path.len());
+        assert!(analyze_path(&level, &path[..path.len() - 1]).is_err());
+        let mut extra = path.clone();
+        extra.push(0);
+        assert!(analyze_path(&level, &extra).is_err());
     }
     #[test]
     fn detects_gate_cycles() {

@@ -101,3 +101,10 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [ ] Inspect the new campaign and picker on Android screenshots and playtest difficulty progression.
 - [x] Run 100 seeded generated levels through validation, the solver and forced-winding replay. Android x86_64 check and Clippy pass.
 - [ ] Verify physical-device behavior.
+
+## 10. Difficulty research
+
+- [x] Report legal choices, immediately losing alternatives, slot pressure and waiting moves along a verified solution in `thread-tools analyze`. Host workspace checks pass; 1,000 seeded generated levels validated, solved and replayed.
+- [x] Analyze all 12 bundled levels. Their returned solutions have zero waiting steps, slot-pressure steps and immediate losing alternatives. These path-specific results do not rule out deeper dead ends.
+- [ ] Explore alternative paths with a bounded search and distinguish proven dead ends from unexplored outcomes. Calibrate difficulty classification against representative playtests; reject trivial or repetitive candidates, tune campaign progression and diversify obstacles.
+- [ ] Improve complex-board readability and inspect Android smoke screenshots. Verify difficulty and mobile behavior on physical devices.

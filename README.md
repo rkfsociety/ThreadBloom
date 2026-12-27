@@ -54,3 +54,5 @@ and verifies a playable rack. Reproduce each asset with
 design per invocation.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.
+
+The `analyze` command reports metrics along the returned solution: total legal choices, immediately losing alternatives after forced winding, steps ending with at most one free slot, and steps with no winding. These are path-specific observations, not a proof of difficulty or of the absence of deeper dead ends.

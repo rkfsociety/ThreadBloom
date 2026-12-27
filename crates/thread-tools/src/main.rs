@@ -1,7 +1,7 @@
 use std::{env, fs, process};
 #[cfg(test)]
 use thread_core::solve;
-use thread_core::{solve_detailed, Level, SearchStatus, Stitch};
+use thread_core::{analyze_path, solve_detailed, Level, SearchStatus, Stitch};
 mod original;
 
 fn read_level(path: &str) -> Result<Level, String> {
@@ -141,8 +141,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 SearchStatus::Unsolvable => "unsolvable",
                 SearchStatus::BudgetExceeded => "budget_exceeded",
             };
-            let ids = report.path;
-            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":ids}));
+            let metrics = report.path.as_ref().map(|path| analyze_path(&level, path)).transpose()?;
+            let metrics = metrics.map(|m| serde_json::json!({"decisions":m.decisions,"legal_moves":m.legal_moves,"immediate_dead_ends":m.immediate_dead_ends,"pressure_steps":m.pressure_steps,"waiting_steps":m.waiting_steps}));
+            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":report.path,"path_metrics":metrics}));
         }
         [cmd, input, output, size] if cmd == "generate" => {
             let size = number(size)?;
