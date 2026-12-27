@@ -58,7 +58,21 @@ impl Spools {
             (0., 0.61),
         ];
         let mut vertices = Vec::new();
-        let mut mesh_range = |sides: usize| {
+        let reduced_profile: [(f32, f32); 12] = [
+            (0., -0.85),
+            (0.60, -0.85),
+            (0.74, -0.72),
+            (0.70, -0.64),
+            (0.49, -0.60),
+            (0.49, 0.60),
+            (0.70, 0.64),
+            (0.74, 0.72),
+            (0.60, 0.85),
+            (0.30, 0.85),
+            (0.26, 0.61),
+            (0., 0.61),
+        ];
+        let mut mesh_range = |profile: &[(f32, f32)], sides: usize, core: usize, hole: usize| {
             let start = vertices.len() as u32;
             for (i, pair) in profile.windows(2).enumerate() {
                 let (r0, y0) = pair[0];
@@ -74,9 +88,9 @@ impl Spools {
                             position: [r * cos, y, r * sin],
                             normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
                             material: [
-                                if i == 6 {
+                                if i == core {
                                     1.
-                                } else if i >= 13 {
+                                } else if i >= hole {
                                     2.
                                 } else {
                                     0.
@@ -94,8 +108,10 @@ impl Spools {
             }
             start..vertices.len() as u32
         };
-        let detailed = mesh_range(24);
-        let reduced = mesh_range(12);
+        let detailed = mesh_range(&profile, 24, 6, 13);
+        // Keep the same silhouette and material regions with fewer bevels
+        // when the GPU cannot sustain the detailed mesh.
+        let reduced = mesh_range(&reduced_profile, 10, 4, 9);
         let mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Lathed spool"),
             contents: bytemuck::cast_slice(&vertices),

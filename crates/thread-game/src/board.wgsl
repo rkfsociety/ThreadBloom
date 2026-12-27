@@ -38,9 +38,13 @@ struct Vertex {
     let q = vec2(p.x+0.13*p.y, max(abs(p.y)-0.25,0.)*1.22);
     let light = sqrt(max(0.,1.-dot(q,q)));
     let relief = 1.-smoothstep(0.38,1.15,footprint);
-    let twist = (1.-smoothstep(0.10,0.65,footprint)) *
-        (0.065*sin(p.x*22.+p.y*9.) + 0.035*sin(p.x*39.-p.y*12.));
+    var twist = 0.;
+    if footprint < 0.65 {
+        twist = (1.-smoothstep(0.10,0.65,footprint)) *
+            (0.065*sin(p.x*22.+p.y*9.) + 0.035*sin(p.x*39.-p.y*12.));
+    }
+    let light2 = light * light;
     let shaded = texel.rgb*(0.46+0.61*light+twist+0.1*p.y)
-        + vec3(0.12,0.10,0.075)*pow(light,4.);
+        + vec3(0.12,0.10,0.075)*light2*light2;
     return vec4(mix(texel.rgb*0.98,shaded,0.12+0.88*relief),1.);
 }
