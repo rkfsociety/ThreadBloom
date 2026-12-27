@@ -55,4 +55,4 @@ design per invocation.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.
 
-The `analyze` command reports metrics along the returned solution: total legal choices, immediately losing alternatives after forced winding, steps ending with at most one free slot, and steps with no winding. These are path-specific observations, not a proof of difficulty or of the absence of deeper dead ends.
+The `analyze` command reports metrics along the returned solution: total legal choices, immediately losing alternatives after forced winding, steps ending with at most one free slot, and steps with no winding. It also explores alternative taps on that path with a shared state-expansion budget and reports winning alternatives, proven dead ends, and unexplored alternatives separately. Earlier alternatives consume the budget first, so these counts are path- and order-dependent and are not a difficulty classification or a proof that unexplored alternatives are safe.

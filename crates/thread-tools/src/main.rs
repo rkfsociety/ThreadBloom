@@ -1,7 +1,9 @@
 use std::{env, fs, process};
 #[cfg(test)]
 use thread_core::solve;
-use thread_core::{analyze_path, solve_detailed, Level, SearchStatus, Stitch};
+use thread_core::{
+    analyze_alternatives, analyze_path, solve_detailed, Level, SearchStatus, Stitch,
+};
 mod original;
 
 fn read_level(path: &str) -> Result<Level, String> {
@@ -135,7 +137,8 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         [cmd, file, budget] if cmd == "analyze" => {
             let level = read_level(file)?;
-            let report = solve_detailed(&level, number(budget)? as usize)?;
+            let budget = number(budget)? as usize;
+            let report = solve_detailed(&level, budget)?;
             let status = match report.status {
                 SearchStatus::Solved => "solved",
                 SearchStatus::Unsolvable => "unsolvable",
@@ -143,7 +146,9 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             let metrics = report.path.as_ref().map(|path| analyze_path(&level, path)).transpose()?;
             let metrics = metrics.map(|m| serde_json::json!({"decisions":m.decisions,"legal_moves":m.legal_moves,"immediate_dead_ends":m.immediate_dead_ends,"pressure_steps":m.pressure_steps,"waiting_steps":m.waiting_steps}));
-            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":report.path,"path_metrics":metrics}));
+            let alternatives = report.path.as_ref().map(|path| analyze_alternatives(&level, path, budget)).transpose()?;
+            let alternatives = alternatives.map(|m| serde_json::json!({"winning":m.winning,"dead_ends":m.dead_ends,"unexplored":m.unexplored,"expanded":m.expanded}));
+            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":report.path,"path_metrics":metrics,"alternatives":alternatives}));
         }
         [cmd, input, output, size] if cmd == "generate" => {
             let size = number(size)?;

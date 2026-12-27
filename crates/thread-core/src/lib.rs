@@ -430,6 +430,74 @@ pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, Stri
     })
 }
 
+/// Result of bounded exploration of alternatives along a verified solution.
+/// Each count describes a distinct rack tap at a path state, not a probability.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AlternativeMetrics {
+    pub winning: usize,
+    pub dead_ends: usize,
+    pub unexplored: usize,
+    pub expanded: usize,
+}
+
+/// Explore alternative taps with a shared state-expansion budget. Exhausting the
+/// budget is reported separately from proving that an alternative cannot win.
+pub fn analyze_alternatives(
+    level: &Level,
+    path: &[usize],
+    budget: usize,
+) -> Result<AlternativeMetrics, String> {
+    analyze_path(level, path)?;
+    let mut result = AlternativeMetrics {
+        winning: 0,
+        dead_ends: 0,
+        unexplored: 0,
+        expanded: 0,
+    };
+    let mut state = State::new(level);
+    for &chosen in path {
+        for i in 0..level.rack.len() {
+            if i == chosen || !state.unlocked(level, i) {
+                continue;
+            }
+            let mut next = state.clone();
+            next.take(level, i)?;
+            let mut stack = vec![next];
+            let mut seen = HashSet::new();
+            let mut outcome = SearchStatus::Unsolvable;
+            while let Some(current) = stack.pop() {
+                if current.won() {
+                    outcome = SearchStatus::Solved;
+                    break;
+                }
+                if current.lost(level) || seen.contains(&current) {
+                    continue;
+                }
+                if result.expanded >= budget {
+                    outcome = SearchStatus::BudgetExceeded;
+                    break;
+                }
+                seen.insert(current.clone());
+                result.expanded += 1;
+                for j in 0..level.rack.len() {
+                    if current.unlocked(level, j) {
+                        let mut child = current.clone();
+                        child.take(level, j)?;
+                        stack.push(child);
+                    }
+                }
+            }
+            match outcome {
+                SearchStatus::Solved => result.winning += 1,
+                SearchStatus::Unsolvable => result.dead_ends += 1,
+                SearchStatus::BudgetExceeded => result.unexplored += 1,
+            }
+        }
+        state.take(level, chosen)?;
+    }
+    Ok(result)
+}
+
 /// Measurements along one verified solution. Dead ends count only alternatives
 /// that lose immediately after the forced winding, not deeper search failures.
 #[derive(Debug, PartialEq, Eq)]
@@ -728,6 +796,20 @@ mod tests {
         let mut extra = path.clone();
         extra.push(0);
         assert!(analyze_path(&level, &extra).is_err());
+    }
+    #[test]
+    fn alternative_search_respects_budget_and_validates_path() {
+        let level = builtin_level(1);
+        let path = solve(&level, 100_000).unwrap();
+        let metrics = analyze_alternatives(&level, &path, 0).unwrap();
+        assert_eq!(metrics.expanded, 0);
+        assert!(metrics.unexplored > 0);
+        assert!(analyze_alternatives(&level, &path[..1], 0).is_err());
+        let path_metrics = analyze_path(&level, &path).unwrap();
+        assert_eq!(
+            metrics.winning + metrics.dead_ends + metrics.unexplored,
+            path_metrics.legal_moves - path.len()
+        );
     }
     #[test]
     fn detects_gate_cycles() {

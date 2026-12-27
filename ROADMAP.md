@@ -108,3 +108,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Analyze all 12 bundled levels. Their returned solutions have zero waiting steps, slot-pressure steps and immediate losing alternatives. These path-specific results do not rule out deeper dead ends.
 - [ ] Explore alternative paths with a bounded search and distinguish proven dead ends from unexplored outcomes. Calibrate difficulty classification against representative playtests; reject trivial or repetitive candidates, tune campaign progression and diversify obstacles.
 - [ ] Improve complex-board readability and inspect Android smoke screenshots. Verify difficulty and mobile behavior on physical devices.
+
+- [x] Add bounded alternative-path exploration to `thread-tools analyze`, distinguishing proven dead ends from budget exhaustion. All 12 bundled levels solved with a 1,000-state alternative budget; every level still had unexplored alternatives, so this is not a difficulty certification. Host fmt, workspace tests and clippy passed, and 1,000 generated seeds validated, solved and replayed.
+- [ ] Calibrate and implement difficulty classification and candidate rejection; rebalance campaign progression and obstacles without invalidating existing progress.
