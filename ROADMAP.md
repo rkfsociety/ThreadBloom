@@ -91,4 +91,5 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Keep the completed embroidery visible on the result screen, show the thread count, and reveal the board on level changes. Existing rules and save format are unchanged.
 - [x] Add host tests for move hints and feedback expiry. Workspace fmt, tests and clippy, Android x86_64 clippy, and Python smoke tests pass locally.
 - [x] Extend the release emulator smoke to check Android ANR and crash events. Release publication remains gated on the signed APK smoke run.
+- [x] Signed APK emulator smoke passed in [run 52141568442](https://github.com/rkfsociety/ThreadBloom/actions/runs/52141568442). Reviewed the tutorial, in-flight spool, victory artwork and loss screenshots. Upgrade, undo, resume, resize and Activity recreation passed without app ANR or crash events.
 - [ ] Verify sustained frame pacing, memory and thermal behavior on physical devices. The 60 FPS target remains unverified on hardware.
