@@ -6,6 +6,23 @@ import android_smoke
 
 
 class SmokeWaitTests(unittest.TestCase):
+    def test_explicit_activity_across_upgrade(self):
+        for activity in ("android.app.NativeActivity", ".BloomActivity"):
+            component = android_smoke.PACKAGE + "/" + activity
+            with mock.patch.object(android_smoke, "adb", side_effect=[
+                ("priority=0\n" + component + "\n").encode(), b"Status: ok", b""
+            ]) as adb, mock.patch.object(android_smoke.time, "sleep"):
+                android_smoke.start()
+                self.assertEqual(adb.call_args_list[1].args[-2:], ("-n", component))
+
+    def test_unresolved_intent_fails_before_polling(self):
+        with mock.patch.object(android_smoke, "adb", side_effect=[
+            (android_smoke.PACKAGE + "/.BloomActivity").encode(),
+            b"Error: Activity not started, unable to resolve Intent"
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "Launcher failed"):
+                android_smoke.start()
+
     def test_process_appears_after_retries(self):
         responses = [b"", subprocess.CalledProcessError(1, "adb"), b"4321\n"]
         with mock.patch.object(android_smoke, "adb", side_effect=responses), \

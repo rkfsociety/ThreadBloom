@@ -261,7 +261,7 @@ impl Gpu {
             }
         }
         let lost = animation.is_none() && state.lost(level);
-        let modal = menu.is_some() || tutorial.is_some() || completion.is_some() || lost;
+        let modal = menu.is_some() || completion.is_some() || lost;
         self.spool_scratch.clear();
         let [dx, dy] = play::cell(level);
         let scale = (dy * 0.43).min(dx * aspect * 0.55);
@@ -435,9 +435,9 @@ impl Gpu {
         }
         if let Some(step) = tutorial {
             instances.push(Instance {
-                position: [0., 0.05],
+                position: [0., 0.405],
                 color: [0.103, 0.114, 0.36, 1.],
-                shape: [5., 0.78, 0.53, 0.],
+                shape: [5., 0.74, 0.25, 0.],
             });
             let label = if russian {
                 ["НАЖМИ КАТУШКУ", "НИТЬ СНИЗУ", "ОТКРОЙ СОСЕДЕЙ"][step]
@@ -446,13 +446,13 @@ impl Gpu {
             };
             let scale = pixel.min(1.30 * aspect / (label.chars().count() as f32 * 12.));
             let width = label.chars().count() as f32 * scale * 12. / aspect;
-            self.text(&mut instances, label, [-width / 2., 0.30], scale, aspect);
+            self.text(&mut instances, label, [-width / 2., 0.55], scale, aspect);
             let next = if russian { "ДАЛЕЕ" } else { "NEXT" };
             let width = next.chars().count() as f32 * pixel * 12. / aspect;
-            self.text(&mut instances, next, [-width / 2., -0.10], pixel, aspect);
+            self.text(&mut instances, next, [-width / 2., 0.385], pixel, aspect);
             for i in 0..3 {
                 instances.push(Instance {
-                    position: [-0.12 + i as f32 * 0.12, -0.35],
+                    position: [-0.12 + i as f32 * 0.12, 0.24],
                     color: if i == step {
                         [0.96, 0.77, 0.35, 1.]
                     } else {

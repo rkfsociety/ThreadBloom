@@ -67,3 +67,8 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [ ] Execute the new thread-game tests on a run where their Android cfg is active; they cannot run on the host.
 - Acceptance — imported invalid levels show a localized error and leave existing progress intact.
 - Verified: the unit-test commit covers exactly game.rs, spool.rs, renderer.rs and this file; working tree clean; the host run stays blocked by the Android cfg.
+
+## Android launch verification
+
+- [x] Resolve and explicitly launch the installed MAIN/LAUNCHER component for fresh starts, upgrades and resume. A package-only intent failed even with a correctly installed APK.
+- [x] Keep the rack visible under the compact tutorial. Android 15 Pixel 7 emulator build 1016 opened the campaign and imported Butterfly after the mobile GPU limit correction.

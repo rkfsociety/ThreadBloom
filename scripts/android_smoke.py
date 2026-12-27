@@ -1,6 +1,8 @@
 """Exercise the actual release APK on a clean portrait Android emulator."""
 from pathlib import Path
+import re
 import struct
+import xml.etree.ElementTree as ET
 import subprocess
 import time
 import zipfile
@@ -35,9 +37,7 @@ def install(apk, replace=False):
 
 
 def supports(machine, apk):
-    # Without this device's native libraries the launcher activity can never
-    # resolve; the workflow likewise limits the upgrade test to arm64-path
-    # releases, so keep both sides of that rule in agreement.
+    # An installed package must include the emulator ABI to run its native game.
     with zipfile.ZipFile(apk) as bundle:
         return any(name.startswith(f"lib/{machine}/") for name in bundle.namelist())
 
@@ -70,8 +70,7 @@ def _dump_diagnostics():
 
     def activities_hits():
         lines = adb("shell", "dumpsys", "activity", "activities")
-        return "\n".join(ln for ln in lines.decode("utf-8", "replace").splitlines()
-                         if PACKAGE in ln)[:4000] or b"(no threadbloom activities)"
+        return b"\n".join(ln for ln in lines.splitlines() if PACKAGE.encode() in ln)[:4000] or b"(no threadbloom activities)"
 
     _report("dumpsys threadbloom activities:", activities_hits)
     _report("logcat:", lambda: adb("logcat", "-d", "-t", "200"))
@@ -99,10 +98,10 @@ def screen(name):
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
     pixels = capture()
     w = 720
-    # A modal has a flat opaque backdrop across the center. The gameplay
-    # view spans woven fabric, background and slots in this same rectangle.
-    samples = [pixels[i:i+3] for y in range(500, 930, 8)
-               for x in range(150, 570, 8) for i in [4*(y*w+x)]]
+    # Sample the shared interior of the compact tutorial, old tutorial
+    # and result dialogs. A live board shows textured pixels here.
+    samples = [pixels[i:i+3] for y in range(368, 560, 4)
+               for x in range(150, 570, 4) for i in [4*(y*w+x)]]
     return samples
 
 
@@ -117,8 +116,28 @@ def check(name, modal):
 
 def start():
     global LAST_LAUNCH
-    LAST_LAUNCH = adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    # MAIN/LAUNCHER filters do not require CATEGORY_DEFAULT. Resolve the
+    # installed component so an upgrade may change the activity class.
+    intent = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+    resolved = adb("shell", "cmd", "package", "resolve-activity", "--brief",
+                   *intent, "-p", PACKAGE).decode().splitlines()
+    if not resolved or not resolved[-1].startswith(PACKAGE + "/"):
+        raise RuntimeError(f"No ThreadBloom launcher: {resolved}")
+    LAST_LAUNCH = adb("shell", "am", "start", "-W", *intent, "-f", "0x10200000",
+                      "-n", resolved[-1])
+    if b"Status: ok" not in LAST_LAUNCH or b"Error:" in LAST_LAUNCH:
+        raise RuntimeError(f"Launcher failed: {LAST_LAUNCH!r}")
     time.sleep(4)
+    if any(b"mCurrentFocus" in line and b"ImmersiveModeConfirmation" in line
+           for line in adb("shell", "dumpsys", "window").splitlines()):
+        # A first launch can show Android's own full-screen tutorial.
+        adb("shell", "uiautomator", "dump", "/sdcard/immersive.xml")
+        root = ET.fromstring(adb("exec-out", "cat", "/sdcard/immersive.xml"))
+        button = root.find(".//node[@text='Got it']")
+        if button is None:
+            raise RuntimeError("Cannot locate Android full-screen confirmation")
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", button.attrib["bounds"]))
+        tap((x1+x2)//2, (y1+y2)//2)
 
 
 def play_bloom():
@@ -151,9 +170,9 @@ def main():
     adb("shell", "wm", "density", "280")
     machine = adb("shell", "getprop", "ro.product.cpu.abi").decode().strip()
     previous = Path("previous/ThreadBloom.apk")
-    if previous.exists() and not supports(machine, previous):
-        # The published release predates x86_64 JNI libs, so it cannot ever
-        # install here; the workflow marks this run "arm64 path" as well.
+    if not previous.exists():
+        previous = None
+    elif not supports(machine, previous):
         print(f"Previous APK lacks {machine} native libs; skipping upgrade test", flush=True)
         previous = None
     if previous is not None:
@@ -174,10 +193,12 @@ def main():
     check("tutorial", True)
     for _ in range(3):
         tap(360, 750)
-    board = check("bloom", False)
+    check("bloom", False)
+    board = capture()[120*2880:1390*2880]
     tap(360, 460)
     tap(195, 1190)
-    if screen("locked") != board:
+    screen("locked")
+    if capture()[120*2880:1390*2880] != board:
         raise RuntimeError("Picture or locked spool changed the board")
     play_bloom()
     check("won", True)
@@ -191,8 +212,7 @@ def main():
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(1)
-    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
-    time.sleep(3)
+    start()
     check("resumed", False)
 
 
