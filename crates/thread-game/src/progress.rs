@@ -26,6 +26,7 @@ pub struct Progress {
     /// Started runs from the preceding campaign revision.
     pub revision_one: BTreeSet<usize>,
     pub revision_two: BTreeSet<usize>,
+    pub revision_three: BTreeSet<usize>,
     pub layout_revision: u32,
     /// Ordered input and completed winding events for concurrent runs.
     pub actions: Option<Vec<Action>>,
@@ -39,6 +40,8 @@ impl Progress {
             thread_core::revision_one_level(index)
         } else if self.revision_two.contains(&index) {
             thread_core::revision_two_level(index)
+        } else if self.revision_three.contains(&index) {
+            thread_core::revision_three_level(index)
         } else {
             thread_core::builtin_level(index)
         }
@@ -65,7 +68,8 @@ impl Default for Progress {
             legacy_levels: BTreeSet::new(),
             revision_one: BTreeSet::new(),
             revision_two: BTreeSet::new(),
-            layout_revision: 3,
+            revision_three: BTreeSet::new(),
+            layout_revision: 4,
             actions: None,
             saved_actions: BTreeMap::new(),
         }
@@ -97,7 +101,11 @@ pub fn actions_from_moves(level: &Level, moves: &[usize]) -> Option<Vec<Action>>
         state.activate(level, i).ok()?;
         actions.push(Action::Tap(i));
         loop {
-            let targets = state.legacy_winding_targets(level);
+            let targets = if level.scan_winding {
+                state.winding_targets(level, |_| true)
+            } else {
+                state.legacy_winding_targets(level)
+            };
             if targets.is_empty() {
                 break;
             }
@@ -193,7 +201,25 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
                 .then_some(i)
             }));
     }
-    progress.layout_revision = 3;
+    if !old_layout && progress.layout_revision == 3 {
+        if !progress.moves.is_empty()
+            && !progress.legacy_levels.contains(&progress.current)
+            && !progress.revision_one.contains(&progress.current)
+            && !progress.revision_two.contains(&progress.current)
+        {
+            progress.revision_three.insert(progress.current);
+        }
+        progress
+            .revision_three
+            .extend(progress.saved_moves.iter().filter_map(|(&i, moves)| {
+                (!moves.is_empty()
+                    && !progress.legacy_levels.contains(&i)
+                    && !progress.revision_one.contains(&i)
+                    && !progress.revision_two.contains(&i))
+                .then_some(i)
+            }));
+    }
+    progress.layout_revision = 4;
     progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
     progress.current = progress.current.min(progress.unlocked - 1);
     if legacy {
@@ -241,6 +267,26 @@ mod tests {
         assert_eq!(p.unlocked, LEVEL_COUNT);
     }
     #[test]
+    fn revision_three_runs_keep_their_art_and_scheduler() {
+        let dir = std::env::temp_dir().join(format!("threadbloom-v3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = Progress {
+            layout_revision: 3,
+            moves: vec![0],
+            ..Default::default()
+        };
+        save(&Some(dir.clone()), &old);
+        let mut migrated = load(&Some(dir.clone()));
+        assert!(migrated.revision_three.contains(&0));
+        let level = migrated.level(0);
+        assert!(!level.scan_winding);
+        assert_ne!(level.palette, thread_core::builtin_level(0).palette);
+        let (state, _) = restore(&level, &mut migrated);
+        assert_eq!(state.taken.iter().filter(|&&v| v).count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn progress_round_trip_and_old_save() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -262,6 +308,7 @@ mod tests {
                 legacy_levels: BTreeSet::new(),
                 revision_one: BTreeSet::new(),
                 revision_two: BTreeSet::new(),
+                revision_three: BTreeSet::new(),
                 layout_revision: 1,
                 actions: None,
                 saved_actions: BTreeMap::new(),

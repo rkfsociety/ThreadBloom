@@ -277,6 +277,18 @@ def start():
         tap((x1+x2)//2, (y1+y2)//2)
 
 
+def continue_from_home():
+    """A cold process start always opens the title screen."""
+    home = screen("home")
+    tap(360, 1037)  # Settings
+    settings = screen("settings")
+    if home == settings:
+        raise RuntimeError("Settings did not open from the title screen")
+    tap(360, 1260)  # Back
+    tap(360, 706)   # Continue
+    check("continued", False)
+
+
 def tap_and_settle(x, y, timeout=30):
     """Wait for a changed frame to remain stable through the flight animation."""
     before = capture()[120*2880:1390*2880]
@@ -374,12 +386,14 @@ def main():
         check("before-upgrade", False)
         install("ThreadBloom.apk", replace=True)
         start()
+        continue_from_home()
         check("after-upgrade", False)
         # Clear only the disposable emulator fixture for a new player.
         adb("shell", "pm", "clear", PACKAGE)
     else:
         install("ThreadBloom.apk")
     start()
+    continue_from_home()
     check("tutorial", False)
     board = capture()
     tap(360, 460)
@@ -397,7 +411,8 @@ def main():
         (OUT / f"winding-{frame:02d}.png").write_bytes(adb("exec-out", "screencap", "-p"))
         time.sleep(0.06)
     tap(634, 62)
-    tap(90, 62)
+    screen("pause")
+    tap(360, 1238)  # Restart
     check("reset", False)
     play_bloom()
     check("won", True)
@@ -406,7 +421,7 @@ def main():
     check("leaf", False)
     tap_and_settle(round(14.4 + 0.5 * 86.4), 891)
     tap(634, 62)
-    tap(270, 62)
+    tap(360, 1066)  # Undo
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(1)
@@ -438,9 +453,11 @@ def main():
     time.sleep(2)
     adb("shell", "am", "force-stop", PACKAGE)
     start()
+    continue_from_home()
     check("recreated", False)
     # Open the campaign picker and exercise both pages on the actual surface.
     tap(634, 62)
+    tap(360, 547)  # Levels
     first_page = capture()
     screen("levels-page-one")
     tap(634, 1289)

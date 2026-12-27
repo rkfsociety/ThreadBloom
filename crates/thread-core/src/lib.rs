@@ -42,6 +42,9 @@ pub struct Level {
     /// Wind each active slot once per round, reserving distinct columns.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub parallel_winding: bool,
+    /// Use the continuous left-to-right scan for current campaign layouts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scan_winding: bool,
     /// Only immutable historical layouts use their original winding scheduler.
     #[serde(skip)]
     pub legacy_order: bool,
@@ -278,6 +281,8 @@ pub struct State {
     pub removed: Vec<bool>,
     pub stacks: Vec<Vec<usize>>,
     pub slots: Vec<Option<Spool>>,
+    /// Next column in the continuous bottom-row scan.
+    pub scan_column: usize,
     /// Stitch id to index, resolved once so dependency checks stay O(1).
     /// Duplicate ids keep the first occurrence, matching `.position()`.
     /// Kept out of equality and hashing: one level yields one identical map.
@@ -291,6 +296,7 @@ impl PartialEq for State {
             && self.removed == other.removed
             && self.stacks == other.stacks
             && self.slots == other.slots
+            && self.scan_column == other.scan_column
     }
 }
 impl Eq for State {}
@@ -301,6 +307,7 @@ impl Hash for State {
         self.removed.hash(state);
         self.stacks.hash(state);
         self.slots.hash(state);
+        self.scan_column.hash(state);
     }
 }
 
@@ -316,6 +323,7 @@ impl State {
             stacks: level.stacks(),
             removed: vec![false; level.stitches.len()],
             slots: vec![None; level.slots],
+            scan_column: 0,
             id_index: Arc::new(id_index),
         }
     }
@@ -385,6 +393,29 @@ impl State {
     ) -> Vec<(usize, usize)> {
         if level.legacy_order {
             return self.historical_targets(level, available);
+        }
+        if level.scan_winding {
+            // Search to the right of the last consumed stitch before wrapping.
+            // A newly exposed stitch in the same column waits for the next pass.
+            let side = self.stacks.len();
+            for offset in 0..side {
+                let col = (self.scan_column + offset) % side;
+                let Some(&i) = self.stacks[col].last() else {
+                    continue;
+                };
+                if !self.exposed(level, i) {
+                    continue;
+                }
+                if let Some(slot) = self.slots.iter().enumerate().position(|(slot, spool)| {
+                    available(slot)
+                        && spool
+                            .as_ref()
+                            .is_some_and(|p| p.color == level.stitches[i].color)
+                }) {
+                    return vec![(i, slot)];
+                }
+            }
+            return Vec::new();
         }
         let mut targets = Vec::new();
         let mut assigned = vec![false; self.slots.len()];
@@ -535,7 +566,11 @@ impl State {
         if !self.exposed(level, i) || level.stitches[i].color != spool.color {
             return false;
         }
-        self.stacks[level.column(&level.stitches[i])].pop();
+        let column = level.column(&level.stitches[i]);
+        self.stacks[column].pop();
+        if level.scan_winding && !level.legacy_order {
+            self.scan_column = (column + 1) % self.stacks.len();
+        }
         self.removed[i] = true;
         let spool = self.slots[slot].as_mut().unwrap();
         spool.used += 1;
@@ -1001,6 +1036,25 @@ pub fn revision_one_level(index: usize) -> Level {
     level
 }
 
+/// The campaign shipped before the continuous scan and artwork revision.
+pub fn revision_three_level(index: usize) -> Level {
+    let source = match index {
+        1 => include_str!("../../../assets/revision-3-levels/leaf.json"),
+        2 => include_str!("../../../assets/revision-3-levels/star.json"),
+        3 => include_str!("../../../assets/revision-3-levels/butterfly.json"),
+        4 => include_str!("../../../assets/revision-3-levels/harbor.json"),
+        5 => include_str!("../../../assets/revision-3-levels/lantern.json"),
+        6 => include_str!("../../../assets/revision-3-levels/koi.json"),
+        7 => include_str!("../../../assets/revision-3-levels/garden.json"),
+        8 => include_str!("../../../assets/revision-3-levels/moonrise.json"),
+        9 => include_str!("../../../assets/revision-3-levels/mushroom.json"),
+        10 => include_str!("../../../assets/revision-3-levels/sailfish.json"),
+        11 => include_str!("../../../assets/revision-3-levels/orchid.json"),
+        _ => include_str!("../../../assets/revision-3-levels/bloom.json"),
+    };
+    serde_json::from_str(source).expect("bundled revision-three level")
+}
+
 /// Layouts used by the first dense campaign.
 pub fn revision_two_level(index: usize) -> Level {
     let source = match index {
@@ -1013,7 +1067,7 @@ pub fn revision_two_level(index: usize) -> Level {
         11 => include_str!("../../../assets/revision-2-levels/orchid.json"),
         9 => include_str!("../../../assets/revision-2-levels/mushroom.json"),
         10 => include_str!("../../../assets/revision-2-levels/sailfish.json"),
-        _ => return builtin_level(index),
+        _ => return revision_three_level(index),
     };
     let mut level: Level = serde_json::from_str(source).expect("valid revision-two level");
     level.legacy_order = true;
@@ -1117,9 +1171,42 @@ mod tests {
     }
 
     #[test]
+    fn continuous_scan_keeps_its_position_and_wraps_only_at_the_edge() {
+        let mut level = builtin_level(0);
+        level.obstacles.clear();
+        for stitch in &mut level.stitches {
+            stitch.requires.clear();
+            stitch.color = 2;
+        }
+        let mut state = State::new(&level);
+        let bottom = |s: &State, col: usize| *s.stacks[col].last().unwrap();
+        let left = bottom(&state, 0);
+        let right = bottom(&state, 3);
+        let above_left = state.stacks[0][state.stacks[0].len() - 2];
+        level.stitches[left].color = 0;
+        level.stitches[right].color = 0;
+        level.stitches[above_left].color = 0;
+        state.slots[0] = Some(Spool {
+            color: 0,
+            used: 0,
+            capacity: 10,
+        });
+        assert_eq!(state.winding_targets(&level, |_| true), vec![(left, 0)]);
+        assert!(state.wind_at(&level, left, 0));
+        assert!(!state.wind_at(&level, left, 0));
+        assert_eq!(state.winding_targets(&level, |_| true), vec![(right, 0)]);
+        assert!(state.wind_at(&level, right, 0));
+        assert_eq!(
+            state.winding_targets(&level, |_| true),
+            vec![(above_left, 0)]
+        );
+    }
+
+    #[test]
     fn spatial_winding_ignores_file_order_and_skips_mismatched_colors() {
         let mut level = builtin_level(0);
         level.parallel_winding = true;
+        level.scan_winding = false;
         level.stitches.reverse();
         level.obstacles.clear();
         for stitch in &mut level.stitches {

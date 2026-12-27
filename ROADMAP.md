@@ -152,3 +152,22 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Capture a consecutive winding-frame sequence in the Android smoke workflow. Prune older semantic-version releases and tags only after the new public signed APK is verified.
 - [ ] Inspect actual Android screenshots and winding-frame sequence; visual acceptance remains open until reviewed.
 - [ ] Verify on physical Android hardware, including progress upgrade and smoothness.
+
+## 15. Continuous winding and mobile presentation
+
+- [x] Add a shared continuous bottom-row scan with a persistent column cursor,
+  one reservation per stitch, and gravity after each removal.
+- [x] Preserve revision-three layouts and scheduling for started saves.
+- [x] Hand-compose 12 pastel illustrations and certify their rack orders.
+  Keep equal capacity, orthogonal unlocking, bounded queues and the difficulty
+  wave with short levels after the nightmare.
+- [x] Add a cold-start title screen, levels, settings and pause screens with
+  antialiased RU/EN text. Preserve the active game across pause and resume.
+- [x] Add a growing yarn surface, eased flight, fading spool exits and
+  position-based thread motion. Keep spool geometry and scale uniform.
+- [x] Exercise campaign witnesses, client replay, shader validation and save
+  migration in host tests.
+- [ ] Review the new Android smoke screenshots and consecutive winding frames.
+- [ ] Verify the production signature, in-place upgrade and published APK
+  digest in the release workflow.
+- [ ] Verify smoothness and visual quality on physical Android devices.

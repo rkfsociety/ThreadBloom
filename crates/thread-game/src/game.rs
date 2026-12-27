@@ -20,7 +20,8 @@ struct Game {
     russian: bool,
     progress: progress::Progress,
     directory: Option<PathBuf>,
-    menu: bool,
+    screen: play::Screen,
+    return_screen: play::Screen,
     menu_page: usize,
     custom: bool,
     feedback: Option<play::Feedback>,
@@ -60,7 +61,8 @@ impl Game {
             russian: progress.russian,
             progress,
             directory,
-            menu: false,
+            screen: play::Screen::Home,
+            return_screen: play::Screen::Home,
             menu_page: 0,
             custom,
             feedback: None,
@@ -87,7 +89,7 @@ impl Game {
             return;
         }
         if index == self.progress.current && !self.custom {
-            self.menu = false;
+            self.screen = play::Screen::Playing;
             self.redraw();
             return;
         }
@@ -109,7 +111,7 @@ impl Game {
         self.transition = 0.65;
         self.level = self.progress.level(index);
         self.custom = false;
-        self.menu = false;
+        self.screen = play::Screen::Playing;
         let (state, history) = progress::restore(&self.level, &mut self.progress);
         self.state = state;
         self.history = history;
@@ -122,7 +124,7 @@ impl Game {
         self.transition = 0.;
         self.state = State::new(&self.level);
         self.history.clear();
-        self.menu = false;
+        self.screen = play::Screen::Playing;
         self.animation = Animations::default();
         if !self.custom {
             self.progress.moves.clear();
@@ -152,56 +154,80 @@ impl Game {
             self.redraw();
         }
     }
+    fn is_animating(&self) -> bool {
+        self.screen == play::Screen::Playing && self.animation.is_some()
+    }
     fn transient(&self) -> bool {
-        self.feedback.is_some() || self.transition > 0.
+        self.screen == play::Screen::Playing && (self.feedback.is_some() || self.transition > 0.)
     }
     fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
             gpu.request_redraw();
         }
     }
+    fn back(&mut self) {
+        self.screen = match self.screen {
+            play::Screen::Playing => play::Screen::Pause,
+            play::Screen::Pause => play::Screen::Playing,
+            play::Screen::Levels | play::Screen::Settings => self.return_screen,
+            play::Screen::Home => play::Screen::Home,
+        };
+        self.redraw();
+    }
     fn click(&mut self, p: [f64; 2]) {
         let Some(gpu) = &self.gpu else { return };
 
         let nx = 2. * p[0] as f32 / gpu.config.width as f32 - 1.;
         let ny = 1. - 2. * p[1] as f32 / gpu.config.height as f32;
-        if let Some(button) = play::toolbar_hit(nx, ny, self.menu) {
-            match button {
-                0 => self.reset(),
-                1 => {
-                    self.menu = false;
-                    self.undo();
-                    self.redraw();
-                }
-                2 => {
-                    self.menu = !self.menu;
-                    self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
-                    self.redraw();
-                }
-                3 => {
-                    self.russian = !self.russian;
-                    self.progress.russian = self.russian;
-                    self.persist();
-                    self.redraw();
-                }
-                _ => unreachable!(),
-            }
+        use play::{MenuAction, Screen};
+        if self.screen == Screen::Playing && play::toolbar_hit(nx, ny, false).is_some() {
+            self.screen = Screen::Pause;
+            self.redraw();
             return;
         }
-        if self.menu {
+        if self.screen == Screen::Levels {
             if play::menu_close_hit(nx, ny) {
-                self.menu = false;
-                self.redraw();
+                self.screen = self.return_screen;
             } else if let Some(delta) = play::menu_page_hit(nx, ny) {
                 self.menu_page = (self.menu_page as i32 + delta)
                     .clamp(0, ((LEVEL_COUNT - 1) / play::MENU_PAGE_SIZE) as i32)
                     as usize;
-                self.redraw();
             } else if let Some(i) = play::menu_hit(play::MENU_PAGE_SIZE, nx, ny) {
                 let index = self.menu_page * play::MENU_PAGE_SIZE + i;
                 if index < LEVEL_COUNT {
                     self.select_level(index);
                 }
+            }
+            self.redraw();
+            return;
+        }
+        if self.screen != Screen::Playing {
+            if let Some(action) = play::menu_action(self.screen, nx, ny) {
+                match action {
+                    MenuAction::Continue => self.screen = Screen::Playing,
+                    MenuAction::Levels | MenuAction::Settings => {
+                        self.return_screen = self.screen;
+                        self.screen = if action == MenuAction::Levels {
+                            self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
+                            Screen::Levels
+                        } else {
+                            Screen::Settings
+                        };
+                    }
+                    MenuAction::Home => self.screen = Screen::Home,
+                    MenuAction::Back => self.screen = self.return_screen,
+                    MenuAction::Undo => {
+                        self.screen = Screen::Playing;
+                        self.undo();
+                    }
+                    MenuAction::Reset => self.reset(),
+                    MenuAction::Russian | MenuAction::English => {
+                        self.russian = action == MenuAction::Russian;
+                        self.progress.russian = self.russian;
+                        self.persist();
+                    }
+                }
+                self.redraw();
             }
             return;
         }
@@ -211,7 +237,8 @@ impl Game {
                     if let Some(next) = self.progress.next_level().filter(|_| !self.custom) {
                         self.select_level(next);
                     } else {
-                        self.menu = true;
+                        self.return_screen = Screen::Playing;
+                        self.screen = Screen::Levels;
                         self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
                         self.redraw();
                     }
@@ -263,6 +290,9 @@ impl Game {
         }
     }
     fn tick(&mut self, dt: f32) {
+        if self.screen != play::Screen::Playing {
+            return;
+        }
         self.save_elapsed += dt;
         self.transition = (self.transition - dt).max(0.);
         if let Some(feedback) = &mut self.feedback {
@@ -329,7 +359,7 @@ impl App {
             .last_frame
             .replace(now)
             .map(|last| (now - last).as_secs_f32());
-        if continuous && self.game.animation.is_some() {
+        if continuous && self.game.is_animating() {
             if let Some((mean, worst)) = elapsed.and_then(|dt| self.pacing.sample(dt)) {
                 eprintln!(
                     "ThreadBloom frame pacing: mean {:.2} ms, worst {:.2} ms",
@@ -339,9 +369,9 @@ impl App {
             }
         }
         let dt = elapsed.unwrap_or(1. / 60.).min(0.5);
-        let was_animating = self.game.animation.is_some();
+        let was_animating = self.game.is_animating();
         self.game.tick(dt);
-        if was_animating && self.game.animation.is_none() {
+        if was_animating && !self.game.is_animating() {
             if let Some((frames, mean, worst)) = self.pacing.finish() {
                 eprintln!(
                     "ThreadBloom animation pacing: {frames} frames, mean {:.2} ms, worst {:.2} ms",
@@ -350,7 +380,7 @@ impl App {
                 );
             }
         }
-        if was_animating && self.game.animation.is_none() && self.game.state.won() {
+        if was_animating && !self.game.is_animating() && self.game.state.won() {
             self.celebration = Some(now);
         }
         let celebration = self.celebration.and_then(|start| {
@@ -360,13 +390,14 @@ impl App {
         if celebration.is_none() {
             self.celebration = None;
         }
-        if self.game.animation.is_none() && celebration.is_none() && !self.game.transient() {
+        if !self.game.is_animating() && celebration.is_none() && !self.game.transient() {
             self.last_frame = None;
         }
+        let animating = self.game.is_animating();
         if let Some(gpu) = &mut self.game.gpu {
             gpu.dirty.store(false, Ordering::Release);
             // Brief UI feedback must not change the mesh detail of every spool.
-            if continuous && (self.game.animation.is_some() || celebration.is_some()) {
+            if continuous && (animating || celebration.is_some()) {
                 gpu.quality.sample(dt);
             }
             gpu.render(Scene {
@@ -374,17 +405,17 @@ impl App {
                 state: &self.game.state,
                 animations: &self.game.animation.slots,
                 falls: &self.game.animation.falls,
+                retired: &self.game.animation.retired,
                 russian: self.game.russian,
-                menu: self
-                    .game
-                    .menu
-                    .then_some((&self.game.progress, self.game.menu_page)),
+                screen: self.game.screen,
+                progress: &self.game.progress,
+                menu_page: self.game.menu_page,
                 feedback: self.game.feedback,
                 transition: self.game.transition,
                 celebration,
                 completion: (self.game.state.won()
-                    && self.game.animation.is_none()
-                    && !self.game.menu)
+                    && !animating
+                    && self.game.screen == play::Screen::Playing)
                     .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
             });
         }
@@ -399,6 +430,16 @@ impl App {
             return;
         };
         while events.next(|event| {
+            if let InputEvent::KeyEvent(key) = event {
+                use android_activity::input::{KeyAction, Keycode};
+                if key.key_code() == Keycode::Back {
+                    if key.action() == KeyAction::Up {
+                        self.game.back();
+                    }
+                    return InputStatus::Handled;
+                }
+                return InputStatus::Unhandled;
+            }
             let InputEvent::MotionEvent(motion) = event else {
                 return InputStatus::Unhandled;
             };
@@ -461,7 +502,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
             .as_ref()
             .is_some_and(|g| g.dirty.load(Ordering::Acquire));
         let animating =
-            app.game.animation.is_some() || app.celebration.is_some() || app.game.transient();
+            app.game.is_animating() || app.celebration.is_some() || app.game.transient();
         let timeout = if active && dirty {
             Some(Duration::ZERO)
         } else if active && animating {
@@ -538,7 +579,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 .gpu
                 .as_ref()
                 .is_some_and(|g| g.dirty.load(Ordering::Acquire))
-                || app.game.animation.is_some()
+                || app.game.is_animating()
                 || app.celebration.is_some()
                 || app.game.transient())
         {
@@ -566,7 +607,8 @@ mod tests {
             russian: false,
             progress: progress::load(&None),
             directory: None,
-            menu: false,
+            screen: play::Screen::Home,
+            return_screen: play::Screen::Home,
             menu_page: 0,
             custom: false,
             feedback: None,
@@ -591,11 +633,11 @@ mod tests {
     #[test]
     fn reset_clears_history_menu_and_animation() {
         let mut game = host_game();
-        game.menu = true;
+        game.screen = play::Screen::Pause;
         game.history.push(game.state.clone());
         game.reset();
         assert!(game.history.is_empty());
-        assert!(!game.menu);
+        assert_eq!(game.screen, play::Screen::Playing);
         assert!(game.animation.is_none());
     }
 

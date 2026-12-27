@@ -1,3 +1,5 @@
+@group(0) @binding(0) var ui_font: texture_2d<f32>;
+@group(0) @binding(1) var ui_sampler: sampler;
 struct Instance {
     @location(0) position: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -34,7 +36,22 @@ struct Vertex {
 @fragment fn fragment(in: Vertex) -> @location(0) vec4<f32> {
     let p = in.uv;
     var c = in.color.rgb;
-    if in.kind < 0.5 {
+    if in.kind > 10.5 && in.kind < 11.5 {
+        let glyph = u32(in.pattern + 0.5);
+        let tile = vec2<f32>(f32(glyph % 16u) * 40., f32(glyph / 16u) * 48.);
+        let uv = (tile + vec2((p.x+1.)*20., (1.-p.y)*24.)) / vec2(640.,528.);
+        let alpha = textureSampleLevel(ui_font, ui_sampler, uv, 0.).r;
+        return vec4(c, alpha);
+    } else if in.kind > 11.5 {
+        let r = length(p);
+        let angle = atan2(p.y, p.x);
+        let petal = 0.62 + 0.27*cos(5.*angle);
+        let edge = 1.-smoothstep(petal-0.025,petal+0.025,r);
+        let vein = 0.07*cos(5.*angle)*smoothstep(0.10,0.65,r);
+        c *= 0.85 + 0.20*(1.-r) + vein;
+        if r < 0.15 { c = vec3(0.95,0.72,0.32); }
+        return vec4(c, edge);
+    } else if in.kind < 0.5 {
         let grid = fract((p+1.)*28.)-0.5;
         c *= 1.00 - 0.07*dot(grid,grid);
     } else if in.kind < 1.5 {
@@ -63,7 +80,25 @@ struct Vertex {
         let grain = 0.06 * cos(atan2(p.y, p.x) * 32.);
         c = mix(vec3(0.59,0.51,0.46), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
-        c *= 0.94 + 0.12*p.y + 0.012*sin(p.x*190.)*sin(p.y*160.);
+        // Soft dyed fabric with sparse flowers and leaves along its edges.
+        c *= 0.94 + 0.08*p.y + 0.008*sin(p.x*190.)*sin(p.y*160.);
+        for (var k = 0u; k < 12u; k++) {
+            let f = f32(k);
+            let side = select(-1.,1., (k % 2u) == 0u);
+            let center = vec2(side*(0.89+0.06*sin(f*2.7)), -0.94+f*0.17);
+            let q = (p-center)*vec2(0.49,1.);
+            let r = length(q);
+            let a = atan2(q.y,q.x);
+            let radius = 0.037+0.014*cos(5.*a+f);
+            let flower = (1.-smoothstep(radius-0.004,radius+0.004,r))*0.25;
+            c = mix(c,vec3(0.76,0.38,0.47),flower);
+            let pollen = (1.-smoothstep(0.007,0.012,r))*0.38;
+            c = mix(c,vec3(0.92,0.65,0.25),pollen);
+            let leaf = (p-center-vec2(-side*0.06,0.04))*vec2(0.49,1.);
+            let l = vec2(leaf.x+side*leaf.y*0.6,leaf.y);
+            let mask = 1.-smoothstep(0.85,1.05,length(l*vec2(48.,95.)));
+            c = mix(c,vec3(0.38,0.58,0.45),mask*0.20);
+        }
     } else if in.kind > 5.5 {
         let q = abs(p)-vec2(0.82,0.82);
         let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);

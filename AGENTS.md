@@ -16,3 +16,17 @@
 - Current campaign winding scans the exposed bottom row from left to right, skipping unsuitable colors and respecting dependencies, one target per eligible slot per round. Use the same target selector in the solver and client; preserve historical tap-only replay and immutable older layouts.
 - Keep the white/pastel game surface, soft cotton stitches, identical rigid spool geometry/material/physical scale in rack, flight and slots, and a single compact gameplay menu. No board markers, hint labels, slot counts or rack dashes. Only queued holes show a small remaining count.
 - A visual change requires Android screenshots at portrait sizes and a sequence of actual flight/winding frames. Green tests alone do not certify visual quality. Do not expand the campaign without an explicit request.
+
+## Current campaign and presentation
+
+- Scan the exposed bottom row from the last consumed column toward the right.
+  Skip unmatched colors, wrap at the edge, and reserve each stitch only once.
+  The solver and client share the selector in thread-core.
+- Keep the 12 hand-composed illustrations in scripts/author_campaign.py.
+  Regenerate with Pillow using --write, then regenerate level previews and
+  validate every witness. Preserve revision-three layouts for existing saves.
+- Cold starts open Home. Keep the current screen and game state on Android
+  pause/resume. Home, levels, settings and pause share the antialiased Noto Sans
+  atlas. Keep its SIL Open Font License with the Android package.
+- Inspect actual Android home, gameplay, level picker and winding frames from
+  the smoke artifact. Record device and emulator evidence separately.

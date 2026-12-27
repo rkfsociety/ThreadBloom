@@ -13,7 +13,7 @@ fn read_level(reader: impl Read) -> Option<Level> {
     }
     let l: Level = serde_json::from_slice(&bytes).ok()?;
     if l.stitches.len() > 16384
-        || l.palette.len() > 6
+        || l.palette.len() > 8
         || l.obstacles.len() > 16
         || l.stitches.iter().any(|s| s.requires.len() > 16)
         || l.obstacles.iter().any(|o| o.unlock_after.len() > 16)

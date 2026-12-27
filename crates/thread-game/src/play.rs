@@ -41,6 +41,91 @@ pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
     ([0., 0.435], [side / aspect, side])
 }
 
+/// Screen navigation is independent from the Android lifecycle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Screen {
+    #[default]
+    Home,
+    Playing,
+    Pause,
+    Levels,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    Continue,
+    Levels,
+    Settings,
+    Home,
+    Undo,
+    Reset,
+    Russian,
+    English,
+    Back,
+}
+
+pub const HOME_BUTTONS: &[(f32, MenuAction)] = &[
+    (0.02, MenuAction::Continue),
+    (-0.23, MenuAction::Levels),
+    (-0.48, MenuAction::Settings),
+];
+pub const PAUSE_BUTTONS: &[(f32, MenuAction)] = &[
+    (0.48, MenuAction::Continue),
+    (0.24, MenuAction::Levels),
+    (0., MenuAction::Settings),
+    (-0.24, MenuAction::Home),
+    (-0.48, MenuAction::Undo),
+    (-0.72, MenuAction::Reset),
+];
+pub const SETTINGS_BUTTONS: &[(f32, MenuAction)] = &[
+    (0.22, MenuAction::Russian),
+    (-0.04, MenuAction::English),
+    (-0.75, MenuAction::Back),
+];
+
+pub fn menu_buttons(screen: Screen) -> &'static [(f32, MenuAction)] {
+    match screen {
+        Screen::Home => HOME_BUTTONS,
+        Screen::Pause => PAUSE_BUTTONS,
+        Screen::Settings => SETTINGS_BUTTONS,
+        _ => &[],
+    }
+}
+
+pub fn menu_action(screen: Screen, x: f32, y: f32) -> Option<MenuAction> {
+    if x.abs() > 0.72 {
+        return None;
+    }
+    menu_buttons(screen)
+        .iter()
+        .find_map(|&(cy, action)| ((y - cy).abs() < 0.095).then_some(action))
+}
+
+pub fn action_label(action: MenuAction, russian: bool) -> &'static str {
+    use MenuAction::*;
+    match (action, russian) {
+        (Continue, true) => "Продолжить",
+        (Continue, false) => "Continue",
+        (Levels, true) => "Уровни",
+        (Levels, false) => "Levels",
+        (Settings, true) => "Настройки",
+        (Settings, false) => "Settings",
+        (Home, true) => "Главное меню",
+        (Home, false) => "Main menu",
+        (Undo, true) => "Отменить ход",
+        (Undo, false) => "Undo",
+        (Reset, true) => "Начать заново",
+        (Reset, false) => "Restart",
+        (Russian, true) => "Русский",
+        (Russian, false) => "Russian",
+        (English, true) => "English",
+        (English, false) => "English",
+        (Back, true) => "Назад",
+        (Back, false) => "Back",
+    }
+}
+
 /// Two-column level picker. Rendering and input share these bounds.
 pub const MENU_PAGE_SIZE: usize = 6;
 pub fn menu_page_hit(x: f32, y: f32) -> Option<i32> {
@@ -231,6 +316,7 @@ pub struct Animation {
     pub t: f32,
     /// Time accumulated toward the next fixed wind substep.
     acc: f32,
+    duration: f32,
 }
 impl Animation {
     pub fn begin(state: &mut State, l: &Level, i: usize) -> Option<Self> {
@@ -239,6 +325,7 @@ impl Animation {
             phase: Phase::Flight(i),
             t: 0.,
             acc: 0.,
+            duration: 0.055,
         })
     }
 }
@@ -250,6 +337,7 @@ impl Animation {
             target,
             t: 0.,
             acc: 0.,
+            duration: 0.055,
         }
     }
 
@@ -269,7 +357,7 @@ impl Animation {
                 }
             }
             Phase::Wind(i, thread) => {
-                self.t = (self.t + dt.max(0.) / 0.075).min(1.);
+                self.t = (self.t + dt.max(0.) / self.duration).min(1.);
                 let fall = falls[level.column(&level.stitches[*i])];
                 let start = bottom_position(level, *i, fall, aspect);
                 let mut end = slot(level, self.target);
@@ -301,21 +389,32 @@ impl Animation {
     }
 }
 
+/// A completed spool leaves its slot immediately while its visual exit finishes.
+pub struct Retired {
+    pub slot: usize,
+    pub spool: thread_core::Spool,
+    pub t: f32,
+}
+
 /// Each slot owns its flight and at most one exposed column while winding.
 #[derive(Default)]
 pub struct Animations {
     pub slots: Vec<Option<Animation>>,
     pub falls: Vec<f32>,
+    pub retired: Vec<Retired>,
 }
 impl Animations {
     pub fn is_some(&self) -> bool {
-        self.slots.iter().any(Option::is_some) || self.falls.iter().any(|&t| t > 0.)
+        self.slots.iter().any(Option::is_some)
+            || self.falls.iter().any(|&t| t > 0.)
+            || !self.retired.is_empty()
     }
     pub fn is_none(&self) -> bool {
         !self.is_some()
     }
     pub fn resume(&mut self, state: &State) {
         self.falls.clear();
+        self.retired.clear();
         self.slots = state
             .slots
             .iter()
@@ -357,6 +456,10 @@ impl Animations {
         events: &mut Vec<crate::progress::Action>,
     ) {
         use crate::progress::Action;
+        for retired in &mut self.retired {
+            retired.t += dt.max(0.) / 0.22;
+        }
+        self.retired.retain(|r| r.t < 1.);
         self.slots.resize_with(state.slots.len(), || None);
         self.falls.resize(level.side(), 0.);
         for fall in &mut self.falls {
@@ -372,7 +475,14 @@ impl Animations {
         }
         completed.sort_by_key(|&(i, _)| level.column(&level.stitches[i]));
         for (i, slot) in completed {
+            let finishing = state.slots[slot]
+                .as_ref()
+                .filter(|s| s.used + 1 == s.capacity)
+                .cloned();
             if state.wind_at(level, i, slot) {
+                if let Some(spool) = finishing {
+                    self.retired.push(Retired { slot, spool, t: 0. });
+                }
                 self.falls[level.column(&level.stitches[i])] = 1.;
                 events.push(Action::Wind(i, slot));
             }
@@ -412,6 +522,13 @@ impl Animations {
                 target: slot,
                 t: 0.,
                 acc: 0.,
+                duration: if state.slots[slot].as_ref().is_some_and(|s| s.used == 0) {
+                    0.18
+                } else if level.side() > 64 {
+                    0.035
+                } else {
+                    0.055
+                },
             });
         }
         for animation in &mut self.slots {
@@ -497,6 +614,18 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_buttons_have_matching_hit_areas() {
+        for screen in [Screen::Home, Screen::Pause, Screen::Settings] {
+            for &(y, action) in menu_buttons(screen) {
+                assert_eq!(menu_action(screen, 0., y), Some(action));
+                assert_eq!(menu_action(screen, 0.9, y), None);
+                assert!(!action_label(action, true).is_empty());
+                assert!(!action_label(action, false).is_empty());
+            }
+        }
+        assert_eq!(Screen::default(), Screen::Home);
+    }
     #[test]
     fn bottom_markers_distinguish_keys_and_blocked_stitches() {
         let mut level = thread_core::revision_one_level(0);

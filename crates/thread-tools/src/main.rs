@@ -100,6 +100,7 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
         theme: String::new(),
         difficulty: String::new(),
         parallel_winding: false,
+        scan_winding: true,
         legacy_order: false,
         witness: vec![],
         columns: size as usize,

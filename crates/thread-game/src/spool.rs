@@ -106,6 +106,25 @@ impl Spools {
                     vertices.extend_from_slice(&[a, b, c, a, c, d]);
                 }
             }
+            // The spindle remains visible above the growing yarn cylinder.
+            for j in 0..sides {
+                let make = |k: usize, y: f32| {
+                    let angle = k as f32 * std::f32::consts::TAU / sides as f32;
+                    let (sin, cos) = angle.sin_cos();
+                    Vertex {
+                        position: [0.30 * cos, y, 0.30 * sin],
+                        normal: [cos, 0., sin],
+                        material: [0., y],
+                    }
+                };
+                let (a, b, c, d) = (
+                    make(j, -0.60),
+                    make(j, 0.60),
+                    make(j + 1, 0.60),
+                    make(j + 1, -0.60),
+                );
+                vertices.extend_from_slice(&[a, b, c, a, c, d]);
+            }
             start..vertices.len() as u32
         };
         let detailed = mesh_range(&profile, 24, 6, 13);
@@ -140,7 +159,10 @@ impl Spools {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader, entry_point: Some("fragment"), compilation_options: Default::default(),
-                targets: &[Some(config.format.into())],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format, blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState {

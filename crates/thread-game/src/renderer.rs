@@ -1,6 +1,7 @@
 //! Mobile GPU rendering, instanced embroidery and interface geometry.
 use crate::{
     board::Board,
+    font,
     play::{self, Animation, Phase},
     progress, spool,
 };
@@ -41,8 +42,11 @@ pub(crate) struct Scene<'a> {
     pub(crate) state: &'a State,
     pub(crate) animations: &'a [Option<Animation>],
     pub(crate) falls: &'a [f32],
+    pub(crate) retired: &'a [play::Retired],
     pub(crate) russian: bool,
-    pub(crate) menu: Option<(&'a progress::Progress, usize)>,
+    pub(crate) screen: play::Screen,
+    pub(crate) progress: &'a progress::Progress,
+    pub(crate) menu_page: usize,
     pub(crate) feedback: Option<play::Feedback>,
     pub(crate) transition: f32,
     pub(crate) completion: Option<bool>,
@@ -59,6 +63,7 @@ pub(crate) struct Gpu {
     queue: wgpu::Queue,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    font_bindings: wgpu::BindGroup,
     instances: wgpu::Buffer,
     capacity: usize,
     // Per-frame instance scratch buffers reused across frames to avoid
@@ -143,6 +148,55 @@ impl Gpu {
             }),
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview: None, cache: None,
         });
+        let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Noto Sans UI atlas"),
+            size: wgpu::Extent3d {
+                width: font::WIDTH,
+                height: font::HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            atlas.as_image_copy(),
+            font::ATLAS,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(font::WIDTH),
+                rows_per_image: Some(font::HEIGHT),
+            },
+            wgpu::Extent3d {
+                width: font::WIDTH,
+                height: font::HEIGHT,
+                depth_or_array_layers: 1,
+            },
+        );
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let font_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("UI font"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &atlas.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
         let spools = spool::Spools::new(&device, &config);
         let board = Board::new(&device, config.format);
         let capacity = 1024;
@@ -158,6 +212,7 @@ impl Gpu {
             queue,
             config,
             pipeline,
+            font_bindings,
             instances,
             capacity,
             frame_instances: Vec::with_capacity(capacity),
@@ -235,39 +290,78 @@ impl Gpu {
             c[1] + (1. - p[1] * 2.) * s[1],
         ]
     }
-    fn text(
+    /// Draw centered, antialiased glyphs at a physical scale.
+    fn label(
         &self,
         instances: &mut Vec<Instance>,
         text: &str,
-        origin: [f32; 2],
-        pixel: f32,
+        center: [f32; 2],
+        height: f32,
         aspect: f32,
     ) {
-        for (letter, ch) in text.chars().enumerate() {
-            for (row, bits) in glyph(ch).into_iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) != 0 {
-                        instances.push(Instance {
-                            position: [
-                                origin[0] + (letter * 6 + col) as f32 * pixel * 2. / aspect,
-                                origin[1] - row as f32 * pixel * 2.,
-                            ],
-                            color: [0.22, 0.18, 0.17, 1.],
-                            shape: [5., pixel / aspect, pixel, 0.],
-                        });
-                    }
-                }
+        let unit = 2. * height / 48.;
+        let width: f32 = text.chars().map(font::advance).sum::<f32>() * unit / aspect;
+        let mut x = center[0] - width * 0.5;
+        for ch in text.chars() {
+            if ch != ' ' {
+                instances.push(Instance {
+                    position: [x + 17. * unit / aspect, center[1]],
+                    color: [0.105, 0.075, 0.085, 1.],
+                    shape: [
+                        11.,
+                        height * 40. / 48. / aspect,
+                        height,
+                        font::index(ch) as f32,
+                    ],
+                });
             }
+            x += font::advance(ch) * unit / aspect;
         }
     }
+
+    fn panel_button(
+        &self,
+        instances: &mut Vec<Instance>,
+        center: [f32; 2],
+        label: &str,
+        primary: bool,
+        aspect: f32,
+    ) {
+        let color = if primary {
+            [0.78, 0.63, 0.66, 1.]
+        } else {
+            [0.93, 0.85, 0.82, 1.]
+        };
+        instances.push(Instance {
+            position: [center[0], center[1] - 0.012],
+            color: [0.39, 0.25, 0.28, 0.18],
+            shape: [6., 0.73, 0.105, 0.],
+        });
+        instances.push(Instance {
+            position: center,
+            color,
+            shape: [6., 0.72, 0.098, 0.],
+        });
+        self.label(
+            instances,
+            label,
+            center,
+            0.050_f32.min(aspect * 0.16),
+            aspect,
+        );
+    }
+
     pub(crate) fn render(&mut self, scene: Scene<'_>) {
         let Scene {
             level,
             state,
             animations,
             falls,
+            retired,
             russian,
-            menu,
+            screen,
+            progress,
+            menu_page,
             feedback,
             transition,
             completion,
@@ -276,9 +370,15 @@ impl Gpu {
         let mut instances = std::mem::take(&mut self.frame_instances);
         instances.clear();
         let (center, size) = self.layout();
+        let theme = match level.theme.as_str() {
+            "dawn" => [0.98, 0.85, 0.82, 1.],
+            "lavender" => [0.89, 0.86, 0.97, 1.],
+            "lagoon" => [0.80, 0.93, 0.94, 1.],
+            _ => [0.88, 0.94, 0.86, 1.],
+        };
         instances.push(Instance {
             position: [0., 0.],
-            color: [0.96, 0.945, 0.925, 1.],
+            color: theme,
             shape: [9., 1., 1., 0.],
         });
         // A thin fabric edge and diffuse shadow, not a heavy wooden frame.
@@ -400,7 +500,7 @@ impl Gpu {
             });
         }
         let lost = animations.iter().all(Option::is_none) && state.lost(level);
-        let modal = menu.is_some() || completion.is_some() || lost;
+        let modal = screen != play::Screen::Playing || completion.is_some() || lost;
         self.spool_scratch.clear();
         let [dx, dy] = play::cell(level);
         let scale = play::spool_scale(level, aspect);
@@ -437,12 +537,12 @@ impl Gpu {
             };
             let remaining = (level.rack_count(i) - state.extracted[i]).to_string();
             if level.rack_count(i) > 1 {
-                let px = (dy * 0.035).min(dx * aspect * 0.040);
-                self.text(
+                let height = (dy * 0.040).min(dx * aspect * 0.045);
+                self.label(
                     &mut instances,
                     &remaining,
-                    [position[0] + dx * 0.27, position[1] + dy * 0.25 + 6. * px],
-                    px,
+                    [position[0] + dx * 0.30, position[1] + dy * 0.28],
+                    height,
                     aspect,
                 );
             }
@@ -454,11 +554,16 @@ impl Gpu {
                 color: [0.45, 0.35, 0.30, 0.22],
                 shape: [2., scale * 1.12 / aspect, scale * 0.55, 0.],
             });
-            let color = rgb(level.palette[id as usize]);
+            let mut color = rgb(level.palette[id as usize]);
+            if !unlocked {
+                for channel in &mut color[..3] {
+                    *channel = *channel * 0.65 + 0.18;
+                }
+            }
             self.spool_scratch.push(Instance {
                 position,
                 color,
-                shape: play::spool_shape(id, scale, aspect, 0.),
+                shape: play::spool_shape(id, scale, aspect, 0.55),
             });
         }
         for (i, spool) in state.slots.iter().enumerate() {
@@ -487,6 +592,7 @@ impl Gpu {
                             position[j] = start[j] + (position[j] - start[j]) * t
                         }
                         position[1] += 0.18 * t * (1. - t);
+                        turn += (std::f32::consts::PI * t).sin() * 0.20;
                     }
                     Phase::Wind(..) => {
                         fill += a.t;
@@ -496,12 +602,29 @@ impl Gpu {
                 }
             }
             let color = rgb(level.palette[spool.color as usize]);
-            let mut shape = play::spool_shape(spool.color, h, aspect, fill / spool.capacity as f32);
+            let mut shape = play::spool_shape(
+                spool.color,
+                h,
+                aspect,
+                0.55 + 0.45 * fill / spool.capacity as f32,
+            );
             shape[0] += turn;
             self.spool_scratch.push(Instance {
                 position,
                 color,
                 shape,
+            });
+        }
+        for r in retired {
+            let t = r.t * r.t * (3. - 2. * r.t);
+            let mut position = play::slot(level, r.slot);
+            position[1] += 0.14 * t;
+            let mut color = rgb(level.palette[r.spool.color as usize]);
+            color[3] = 1. - t;
+            self.spool_scratch.push(Instance {
+                position,
+                color,
+                shape: play::spool_shape(r.spool.color, scale, aspect, 1.),
             });
         }
         if modal {
@@ -510,6 +633,7 @@ impl Gpu {
         for animation in animations.iter().flatten() {
             if let Animation {
                 phase: Phase::Wind(i, thread),
+                t,
                 ..
             } = animation
             {
@@ -533,248 +657,221 @@ impl Gpu {
                     if len > 0.0001 {
                         instances.push(Instance {
                             position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
-                            color: rgb(color),
+                            color: {
+                                let mut c = rgb(color);
+                                c[3] = (t / 0.14).min((1. - t) / 0.12).clamp(0., 1.);
+                                c
+                            },
                             shape: [4., len * 0.5 + 0.0015, aspect, angle],
                         });
                     }
                 }
             }
         }
-        let pixel = 0.012_f32.min(aspect * 0.0065);
-        if let Some((progress, page)) = menu {
+        use play::{MenuAction, Screen};
+        if screen != Screen::Playing {
             instances.push(Instance {
                 position: [0., 0.],
-                color: [0.96, 0.945, 0.925, 1.],
-                shape: [6., 1., 1., 0.],
+                color: [0.94, 0.86, 0.88, 1.],
+                shape: [9., 1., 1., 0.],
             });
-            let label = if russian { "УРОВНИ" } else { "LEVELS" };
-            let px = pixel.min(0.85 * aspect / (label.chars().count() as f32 * 12.));
-            let width = label.chars().count() as f32 * px * 12. / aspect;
-            self.text(&mut instances, label, [-width / 2., 0.79], px, aspect);
-            for i in
-                page * play::MENU_PAGE_SIZE..((page + 1) * play::MENU_PAGE_SIZE).min(LEVEL_COUNT)
-            {
-                let [x, y] = play::menu_cell(i % play::MENU_PAGE_SIZE);
-                let color = if i < progress.unlocked {
-                    [0.91, 0.87, 0.83, 1.]
-                } else {
-                    [0.95, 0.93, 0.91, 1.]
-                };
-                if i == progress.current {
+            match screen {
+                Screen::Home => {
+                    // A woven flower emblem anchors the title screen.
                     instances.push(Instance {
-                        position: [x, y],
-                        color: [0.75, 0.60, 0.60, 1.],
-                        shape: [6., 0.43, 0.15, 0.],
+                        position: [0., 0.61],
+                        color: [0.75, 0.43, 0.52, 1.],
+                        shape: [12., 0.21 / aspect, 0.21, 0.],
                     });
-                }
-                instances.push(Instance {
-                    position: [x, y],
-                    color,
-                    shape: [
-                        6.,
-                        if i == progress.current { 0.414 } else { 0.43 },
-                        if i == progress.current { 0.143 } else { 0.15 },
-                        0.,
-                    ],
-                });
-                let r = 0.085_f32.min(0.22 * aspect);
-                for (j, &c) in previews()[i].colors.iter().enumerate() {
-                    let mut color = rgb(c);
-                    if i >= progress.unlocked {
-                        for channel in &mut color[..3] {
-                            *channel *= 0.70;
-                        }
-                    }
-                    instances.push(Instance {
-                        position: [
-                            x + ((j % 8) as f32 - 3.5) * r / (4. * aspect),
-                            y + 0.035 - ((j / 8) as f32 - 3.5) * r / 4.,
-                        ],
-                        color,
-                        shape: [1., r / (8. * aspect), r / 8., 0.],
-                    });
-                }
-                let names = if russian {
-                    [
-                        "ЦВЕТОК",
-                        "ЛИСТ",
-                        "ЗВЕЗДА",
-                        "БАБОЧКА",
-                        "ГАВАНЬ",
-                        "ФОНАРЬ",
-                        "КОИ",
-                        "ЛУНА",
-                        "ГОРЫ",
-                        "ГРИБ",
-                        "РЫБА",
-                        "ОРХИДЕЯ",
-                    ]
-                } else {
-                    [
-                        "BLOOM",
-                        "LEAF",
-                        "STAR",
-                        "BUTTERFLY",
-                        "HARBOR",
-                        "LANTERN",
-                        "KOI",
-                        "GARDEN",
-                        "ALPINE",
-                        "TOADSTOOL",
-                        "SAILFISH",
-                        "ORCHID",
-                    ]
-                };
-                let number = format!("{} {}", i + 1, names[i]);
-                if progress.completed.contains(&i) {
-                    instances.push(Instance {
-                        position: [x, y + 0.125],
-                        color: [0.35, 0.80, 0.65, 1.],
-                        shape: [6., 0.30, 0.008, 0.],
-                    });
-                } else if let Some(moves) = if i == progress.current {
-                    Some(&progress.moves)
-                } else {
-                    progress.saved_moves.get(&i)
-                } {
-                    let fraction = (moves.len() as f32 / previews()[i].spools as f32).min(1.);
-                    if fraction > 0. {
-                        instances.push(Instance {
-                            position: [x - 0.30 + 0.30 * fraction, y + 0.125],
-                            color: [0.72, 0.53, 0.24, 1.],
-                            shape: [6., 0.30 * fraction, 0.008, 0.],
-                        });
-                    }
-                }
-                let px = 0.004_f32.min(0.74 * aspect / (12. * number.chars().count() as f32));
-                self.text(
-                    &mut instances,
-                    &number,
-                    [
-                        x - (number.chars().count() as f32 * 6. - 1.) * px / aspect,
-                        y - 0.075,
-                    ],
-                    px,
-                    aspect,
-                );
-            }
-            for (x, label, enabled) in [
-                (-0.76, "<", page > 0),
-                (0.76, ">", (page + 1) * play::MENU_PAGE_SIZE < LEVEL_COUNT),
-            ] {
-                if enabled {
-                    instances.push(Instance {
-                        position: [x, -0.79],
-                        color: [0.88, 0.85, 0.82, 1.],
-                        shape: [6., 0.18, 0.075, 0.],
-                    });
-                    let caption = match (russian, label) {
-                        (true, "<") => "ПРЕД",
-                        (true, _) => "ДАЛЕЕ",
-                        (false, "<") => "PREV",
-                        (false, _) => "NEXT",
-                    };
-                    let px = 0.003_f32.min(0.28 * aspect / (12. * caption.chars().count() as f32));
-                    self.text(
+                    self.label(
                         &mut instances,
-                        caption,
-                        [
-                            x - (caption.chars().count() as f32 * 6. - 1.) * px / aspect,
-                            -0.79 + 6. * px,
-                        ],
-                        px,
+                        "ThreadBloom",
+                        [0., 0.32],
+                        0.085_f32.min(aspect * 0.20),
                         aspect,
                     );
                 }
-            }
-            instances.push(Instance {
-                position: [0., -0.79],
-                color: [0.88, 0.85, 0.82, 1.],
-                shape: [6., 0.43, 0.075, 0.],
-            });
-            let back = if russian { "НАЗАД" } else { "BACK" };
-            let px = 0.004;
-            self.text(
-                &mut instances,
-                back,
-                [
-                    -(back.chars().count() as f32 * 6. - 1.) * px / aspect,
-                    -0.79 + 6. * px,
-                ],
-                px,
-                aspect,
-            );
-        }
-        if let Some(has_next) = completion
-            .or(lost.then_some(false))
-            .filter(|_| menu.is_none())
-        {
-            // Keep the finished picture visible above the result panel.
-            instances.push(Instance {
-                position: [0., -0.57],
-                color: [0.96, 0.945, 0.925, 1.],
-                shape: [5., 1., 0.43, 0.],
-            });
-            let primary = match (lost, has_next, russian) {
-                (true, _, true) => "НАЗАД",
-                (true, _, false) => "UNDO",
-                (false, true, true) => "ДАЛЕЕ",
-                (false, true, false) => "NEXT",
-                (false, false, true) => "УРОВНИ",
-                (false, false, false) => "LEVELS",
-            };
-            let segments = if lost {
-                [
-                    ([-0.022, -0.022], [0.022, 0.022]),
-                    ([-0.022, 0.022], [0.022, -0.022]),
-                ]
-            } else {
-                [
-                    ([-0.028, 0.0], [-0.008, -0.018]),
-                    ([-0.008, -0.018], [0.030, 0.021]),
-                ]
-            };
-            for (a, b) in segments {
-                let dx: f32 = b[0] - a[0];
-                let dy: f32 = b[1] - a[1];
-                instances.push(Instance {
-                    position: [(a[0] + b[0]) * 0.5 / aspect, -0.23 + (a[1] + b[1]) * 0.5],
-                    color: if lost {
-                        [0.82, 0.42, 0.36, 1.]
-                    } else {
-                        [0.60, 0.83, 0.64, 1.]
-                    },
-                    shape: [4., (dx * dx + dy * dy).sqrt() * 0.5, aspect, dy.atan2(dx)],
-                });
-            }
-            let reset = if russian { "СБРОС" } else { "RESET" };
-            for y in [-0.49, -0.77] {
-                instances.push(Instance {
-                    position: [0., y],
-                    color: if y == -0.49 {
-                        [0.78, 0.87, 0.76, 1.]
-                    } else {
-                        [0.90, 0.86, 0.82, 1.]
-                    },
-                    shape: [6., 0.73, 0.105, 0.],
-                });
-            }
-            for (label, y) in [(primary, -0.49), (reset, -0.77)] {
-                let px = pixel.min(1.30 * aspect / (label.chars().count() as f32 * 12.));
-                self.text(
+                Screen::Pause => self.label(
                     &mut instances,
-                    label,
-                    [
-                        -(label.chars().count() as f32 * 6. - 1.) * px / aspect,
-                        y + 6. * px,
-                    ],
-                    px,
+                    if russian { "Меню" } else { "Menu" },
+                    [0., 0.77],
+                    0.07_f32.min(aspect * 0.19),
+                    aspect,
+                ),
+                Screen::Settings => self.label(
+                    &mut instances,
+                    if russian {
+                        "Настройки"
+                    } else {
+                        "Settings"
+                    },
+                    [0., 0.67],
+                    0.07_f32.min(aspect * 0.19),
+                    aspect,
+                ),
+                Screen::Levels => self.label(
+                    &mut instances,
+                    if russian { "Уровни" } else { "Levels" },
+                    [0., 0.79],
+                    0.065_f32.min(aspect * 0.19),
+                    aspect,
+                ),
+                Screen::Playing => unreachable!(),
+            }
+            for &(y, action) in play::menu_buttons(screen) {
+                let primary = action == MenuAction::Continue
+                    || (action == MenuAction::Russian && russian)
+                    || (action == MenuAction::English && !russian);
+                self.panel_button(
+                    &mut instances,
+                    [0., y],
+                    play::action_label(action, russian),
+                    primary,
+                    aspect,
+                );
+            }
+            if screen == Screen::Levels {
+                for i in menu_page * play::MENU_PAGE_SIZE
+                    ..((menu_page + 1) * play::MENU_PAGE_SIZE).min(LEVEL_COUNT)
+                {
+                    let [x, y] = play::menu_cell(i % play::MENU_PAGE_SIZE);
+                    let unlocked = i < progress.unlocked;
+                    instances.push(Instance {
+                        position: [x, y],
+                        color: if unlocked {
+                            [0.93, 0.84, 0.82, 1.]
+                        } else {
+                            [0.91, 0.86, 0.85, 1.]
+                        },
+                        shape: [6., 0.43, 0.15, 0.],
+                    });
+                    let r = 0.085_f32.min(0.22 * aspect);
+                    for (j, &c) in previews()[i].colors.iter().enumerate() {
+                        let mut color = rgb(c);
+                        if !unlocked {
+                            for ch in &mut color[..3] {
+                                *ch = *ch * 0.55 + 0.22;
+                            }
+                        }
+                        instances.push(Instance {
+                            position: [
+                                x + ((j % 8) as f32 - 3.5) * r / (4. * aspect),
+                                y + 0.035 - ((j / 8) as f32 - 3.5) * r / 4.,
+                            ],
+                            color,
+                            shape: [1., r / (8. * aspect), r / 8., 0.],
+                        });
+                    }
+                    let names = if russian {
+                        [
+                            "Цветок",
+                            "Лист",
+                            "Звезда",
+                            "Бабочка",
+                            "Гавань",
+                            "Фонарь",
+                            "Кои",
+                            "Сад",
+                            "Луна",
+                            "Гриб",
+                            "Рыба",
+                            "Орхидея",
+                        ]
+                    } else {
+                        [
+                            "Bloom",
+                            "Leaf",
+                            "Star",
+                            "Butterfly",
+                            "Harbor",
+                            "Lantern",
+                            "Koi",
+                            "Garden",
+                            "Moon",
+                            "Mushroom",
+                            "Sailfish",
+                            "Orchid",
+                        ]
+                    };
+                    self.label(
+                        &mut instances,
+                        names[i],
+                        [x, y - 0.095],
+                        0.027_f32.min(aspect * 0.07),
+                        aspect,
+                    );
+                }
+                for (x, label, enabled) in [
+                    (-0.76, "<", menu_page > 0),
+                    (
+                        0.76,
+                        ">",
+                        (menu_page + 1) * play::MENU_PAGE_SIZE < LEVEL_COUNT,
+                    ),
+                ] {
+                    if enabled {
+                        instances.push(Instance {
+                            position: [x, -0.79],
+                            color: [0.93, 0.84, 0.82, 1.],
+                            shape: [6., 0.18, 0.075, 0.],
+                        });
+                        self.label(&mut instances, label, [x, -0.79], 0.045, aspect);
+                    }
+                }
+                instances.push(Instance {
+                    position: [0., -0.79],
+                    color: [0.93, 0.84, 0.82, 1.],
+                    shape: [6., 0.43, 0.075, 0.],
+                });
+                self.label(
+                    &mut instances,
+                    if russian { "Назад" } else { "Back" },
+                    [0., -0.79],
+                    0.040,
                     aspect,
                 );
             }
         }
+        if let Some(has_next) = completion
+            .or(lost.then_some(false))
+            .filter(|_| screen == Screen::Playing)
+        {
+            instances.push(Instance {
+                position: [0., -0.57],
+                color: [0.94, 0.86, 0.88, 1.],
+                shape: [5., 1., 0.43, 0.],
+            });
+            let primary = if lost {
+                MenuAction::Undo
+            } else if has_next {
+                MenuAction::Continue
+            } else {
+                MenuAction::Levels
+            };
+            self.panel_button(
+                &mut instances,
+                [0., -0.49],
+                if !lost && has_next {
+                    if russian {
+                        "Далее"
+                    } else {
+                        "Next"
+                    }
+                } else {
+                    play::action_label(primary, russian)
+                },
+                true,
+                aspect,
+            );
+            self.panel_button(
+                &mut instances,
+                [0., -0.77],
+                play::action_label(MenuAction::Reset, russian),
+                false,
+                aspect,
+            );
+        }
         if let Some(t) = celebration {
-            // Deterministic, short-lived motes around the finished embroidery.
             for i in 0..28 {
                 let angle = i as f32 * 2.399963;
                 let distance = 0.12 + t * (0.32 + (i % 5) as f32 * 0.045);
@@ -789,45 +886,20 @@ impl Gpu {
                 });
             }
         }
-        // A single menu control on the game screen. Reset/undo/language
-        // remain available only after opening the menu.
-        let (reset, undo, language) = if russian {
-            ("СБРОС", "НАЗАД", "ЯЗЫК")
-        } else {
-            ("RESET", "UNDO", "LANG")
-        };
-        if menu.is_some() {
-            for (x, label) in [(-0.75, reset), (-0.25, undo), (0.25, language)] {
-                instances.push(Instance {
-                    position: [x, 0.914],
-                    color: [0.88, 0.85, 0.82, 1.],
-                    shape: [6., 0.20, 0.050, 0.],
-                });
-                let px = pixel.min(0.35 * aspect / (label.chars().count() as f32 * 12.));
-                self.text(
-                    &mut instances,
-                    label,
-                    [
-                        x - (label.chars().count() as f32 * 6. - 1.) * px / aspect,
-                        0.914 + px * 6.,
-                    ],
-                    px,
-                    aspect,
-                );
-            }
-        }
-        let x = 0.76;
-        instances.push(Instance {
-            position: [x, 0.914],
-            color: [0.89, 0.855, 0.82, 1.],
-            shape: [6., 0.145, 0.050, 0.],
-        });
-        for y in [0.898, 0.914, 0.930] {
+        if screen == Screen::Playing && completion.is_none() && !lost {
+            let x = 0.76;
             instances.push(Instance {
-                position: [x, y],
-                color: [0.30, 0.24, 0.22, 1.],
-                shape: [6., 0.068, 0.003, 0.],
+                position: [x, 0.914],
+                color: [0.91, 0.81, 0.79, 1.],
+                shape: [6., 0.145, 0.050, 0.],
             });
+            for y in [0.898, 0.914, 0.930] {
+                instances.push(Instance {
+                    position: [x, y],
+                    color: [0.30, 0.24, 0.22, 1.],
+                    shape: [6., 0.068, 0.003, 0.],
+                });
+            }
         }
         let spool_start = instances.len() as u32;
         instances.append(&mut self.spool_scratch);
@@ -878,6 +950,7 @@ impl Gpu {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.font_bindings, &[]);
             pass.set_vertex_buffer(0, self.instances.slice(..));
             if let Some(index) = board_index {
                 pass.draw(0..6, 0..index);
@@ -885,6 +958,7 @@ impl Gpu {
                 pass.set_bind_group(0, &self.board.bindings, &[]);
                 pass.draw(0..6, index..index + 1);
                 pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.font_bindings, &[]);
                 pass.draw(0..6, index + 1..spool_start);
             } else {
                 pass.draw(0..6, 0..spool_start);
@@ -931,7 +1005,6 @@ impl Gpu {
 #[derive(serde::Deserialize)]
 struct Preview {
     colors: Vec<u32>,
-    spools: usize,
 }
 fn previews() -> &'static [Preview] {
     static PREVIEWS: std::sync::OnceLock<Vec<Preview>> = std::sync::OnceLock::new();
@@ -942,65 +1015,6 @@ fn previews() -> &'static [Preview] {
 }
 
 // Original 5x7 interface glyphs.
-fn glyph(c: char) -> [u8; 7] {
-    match c {
-        '0' => [14, 17, 19, 21, 25, 17, 14],
-        '1' => [4, 12, 4, 4, 4, 4, 14],
-        '2' => [14, 17, 1, 2, 4, 8, 31],
-        '3' => [30, 1, 1, 14, 1, 1, 30],
-        '4' => [2, 6, 10, 18, 31, 2, 2],
-        '5' => [31, 16, 16, 30, 1, 1, 30],
-        '6' => [14, 16, 16, 30, 17, 17, 14],
-        '7' => [31, 1, 2, 4, 8, 8, 8],
-        '8' => [14, 17, 17, 14, 17, 17, 14],
-        '9' => [14, 17, 17, 15, 1, 1, 14],
-        '/' => [1, 1, 2, 4, 8, 16, 16],
-        'A' | 'А' => [14, 17, 17, 31, 17, 17, 17],
-        'B' => [30, 17, 17, 30, 17, 17, 30],
-        'C' | 'С' => [14, 17, 16, 16, 16, 17, 14],
-        'П' => [31, 17, 17, 17, 17, 17, 17],
-        'Ш' => [21, 21, 21, 21, 21, 21, 31],
-        'G' => [14, 17, 16, 23, 17, 17, 15],
-        'K' | 'К' => [17, 18, 20, 24, 20, 18, 17],
-        'L' => [16, 16, 16, 16, 16, 16, 31],
-        'M' => [17, 27, 21, 21, 17, 17, 17],
-        'Y' => [17, 17, 10, 4, 4, 4, 4],
-        'W' => [17, 17, 17, 21, 21, 27, 17],
-        'N' => [17, 25, 25, 21, 19, 19, 17],
-        'O' | 'О' => [14, 17, 17, 17, 17, 17, 14],
-        'P' | 'Р' => [30, 17, 17, 30, 16, 16, 16],
-        'R' => [30, 17, 17, 30, 20, 18, 17],
-        'T' | 'Т' => [31, 4, 4, 4, 4, 4, 4],
-        'D' => [30, 17, 17, 17, 17, 17, 30],
-        'U' => [17, 17, 17, 17, 17, 17, 14],
-        'У' => [17, 17, 10, 4, 8, 16, 16],
-        'В' => [30, 17, 17, 30, 17, 17, 30],
-        'И' => [17, 19, 21, 21, 25, 17, 17],
-        'Л' => [7, 9, 9, 9, 9, 17, 17],
-        'V' => [17, 17, 17, 17, 17, 10, 4],
-        'S' => [15, 16, 16, 14, 1, 1, 30],
-        'E' | 'Е' => [31, 16, 16, 30, 16, 16, 31],
-        'H' | 'Н' => [17, 17, 17, 31, 17, 17, 17],
-        'I' => [14, 4, 4, 4, 4, 4, 14],
-        'F' => [31, 16, 16, 30, 16, 16, 16],
-        'X' | 'Х' => [17, 17, 10, 4, 10, 17, 17],
-        'М' => [17, 27, 21, 21, 17, 17, 17],
-        'Г' => [31, 16, 16, 16, 16, 16, 16],
-        'Ж' => [21, 21, 14, 4, 14, 21, 21],
-        'Ь' => [16, 16, 16, 30, 17, 17, 30],
-        'Й' => [10, 4, 17, 19, 21, 25, 17],
-        'Д' => [6, 10, 10, 10, 10, 31, 17],
-        'Б' => [31, 16, 16, 30, 17, 17, 30],
-        'Ц' => [17, 17, 17, 17, 17, 31, 1],
-        'Ф' => [4, 14, 21, 21, 14, 4, 4],
-        'Ч' => [17, 17, 17, 15, 1, 1, 1],
-        'Ю' => [18, 21, 21, 29, 21, 21, 18],
-        'Я' => [15, 17, 17, 15, 5, 9, 17],
-        'Ы' => [17, 17, 17, 29, 21, 21, 29],
-        'З' => [14, 17, 1, 6, 1, 17, 14],
-        _ => [0; 7],
-    }
-}
 pub(crate) fn rgb(c: u32) -> [f32; 4] {
     let channel = |value: u32| {
         let v = (value & 255) as f32 / 255.;
@@ -1028,17 +1042,5 @@ mod tests {
         assert_eq!(rgb(0xFF_FF_FF), [1., 1., 1., 1.]);
         let v = 128. / 255.;
         assert_eq!(rgb(0x80_80_80), [v * v, v * v, v * v, 1.]);
-    }
-
-    #[test]
-    fn glyphs_are_seven_five_bit_rows() {
-        // 'T' bitmap as declared in the glyph table.
-        let t = glyph('T');
-        assert_eq!(t[0], 31);
-        assert_eq!(t[1], 4);
-        assert_eq!(t[6], 4);
-        // Latin and Cyrillic look-alikes must render identically.
-        assert!(glyph('O') == glyph('О'));
-        assert!(glyph('E') == glyph('Е'));
     }
 }

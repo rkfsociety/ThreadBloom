@@ -25,7 +25,14 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let spin = fract(v.shape.x) * 6.2831853;
     let cs = cos(spin);
     let sn = sin(spin);
-    let local = vec3(v.position.x*cs-v.position.z*sn, v.position.y, v.position.x*sn+v.position.z*cs);
+    var position = v.position;
+    if v.material.x > 0.5 && v.material.x < 1.5 {
+        let radius = (0.30 + 0.34 * sqrt(clamp(v.shape.w,0.,1.))) / 0.64;
+        position.x *= radius;
+        position.z *= radius;
+        position.y = -0.60 + (position.y + 0.60) * clamp(v.shape.w,0.,1.);
+    }
+    let local = vec3(position.x*cs-position.z*sn, position.y, position.x*sn+position.z*cs);
     let normal = vec3(v.normal.x*cs-v.normal.z*sn, v.normal.y, v.normal.x*sn+v.normal.z*cs);
     let p = rotate(local);
     var out: VertexOut;
@@ -60,11 +67,10 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         let twist = cos(angle * 17. + v.material.y * 180.) * detail;
         let fiber = (0.88 + 0.15 * cos(strand) * detail + 0.04 * twist);
         let height = (v.material.y + 0.60) / 1.20;
-        let coverage = 1. - smoothstep(v.fill, v.fill + 0.045, height);
-        let ridge = exp(-pow((height-v.fill)*30.,2.));
-        color = color * fiber * (0.84 + 0.27*coverage)
+        let ridge = exp(-pow((height-0.98)*30.,2.));
+        color = color * fiber * 1.08
             + vec3(0.04,0.035,0.03)*ridge*detail
             + color * rim * 0.08;
     }
-    return vec4(color * light, 1.);
+    return vec4(color * light, v.tint.a);
 }
