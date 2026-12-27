@@ -300,12 +300,7 @@ impl Gpu {
             self.spool_scratch.push(Instance {
                 position,
                 color,
-                shape: [
-                    id as f32,
-                    (dx * 0.47).min(scale * 1.24 / aspect),
-                    scale * if unlocked { 1. } else { 0.62 },
-                    0.5,
-                ],
+                shape: play::spool_shape(id, scale, aspect, 0.),
             });
         }
         let sy = 0.068_f32.min(0.85 * aspect / level.slots as f32);
@@ -355,12 +350,7 @@ impl Gpu {
             self.spool_scratch.push(Instance {
                 position,
                 color,
-                shape: [
-                    spool.color as f32,
-                    h / aspect,
-                    h,
-                    fill / spool.capacity as f32,
-                ],
+                shape: play::spool_shape(spool.color, h, aspect, fill / spool.capacity as f32),
             });
         }
         if modal {

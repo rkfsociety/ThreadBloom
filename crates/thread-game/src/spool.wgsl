@@ -8,6 +8,7 @@ struct VertexIn {
 };
 struct VertexOut {
     @location(3) @interpolate(flat) pattern: f32,
+    @location(4) @interpolate(flat) fill: f32,
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) tint: vec4<f32>,
@@ -20,18 +21,13 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     return vec3(q.x*cos(b)+q.z*sin(b), q.y, -q.x*sin(b)+q.z*cos(b));
 }
 @vertex fn vertex(v: VertexIn) -> VertexOut {
-    var local = v.position;
-    if abs(local.y) < 0.62 {
-        let radius = 0.72 + 0.62 * v.shape.w;
-        local.x *= radius;
-        local.z *= radius;
-    }
-    let p = rotate(local);
+    let p = rotate(v.position);
     var out: VertexOut;
     out.clip = vec4(v.center + p.xy * v.shape.yz, 0.5 + p.z*0.20, 1.);
     out.normal = rotate(v.normal);
     out.tint = v.tint;
     out.pattern = v.shape.x;
+    out.fill = v.shape.w;
     out.material = v.material;
     return out;
 }
@@ -47,7 +43,12 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     } else {
         let strand = v.material.y*96. + n.x*2.5;
         let glint = pow(max(dot(n,normalize(vec3(-0.25,0.2,-1.))),0.),14.);
-        color = color*(0.83 + 0.17*cos(strand)) + vec3(0.14*glint);
+        // The thread advances up the bobbin without moving any vertices.
+        let height = (v.material.y + 0.61) / 1.22;
+        let coverage = 1. - smoothstep(v.fill, v.fill + 0.018, height);
+        let bare = color*0.68 + vec3(0.035*glint);
+        let yarn = color*(1.06 + 0.24*cos(strand)) + vec3(0.19*glint);
+        color = mix(bare, yarn, coverage);
         // Matching bands on the bobbin and its stitches encode palette order.
         let band = v.material.y * 5. + v.pattern * 0.5;
         if abs(band - round(band)) < 0.16 && band > -0.5 && band < v.pattern + 0.5 {

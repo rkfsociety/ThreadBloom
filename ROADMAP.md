@@ -28,7 +28,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 ## 3. Mobile rendering
 
 - [x] Instanced WGSL stitches, board and thread segments.
-- [x] Shared lathed spool meshes with depth testing and fill indicators.
+- [x] Rigid lathed spools with uniform screen-space scaling. Only shading changes with availability and winding.
 - [x] Low-power adapter preference, column stacks and on-demand redraw.
 - [x] Surface reconfiguration and device-loss recovery.
 - [x] Reuse frame instance buffers in the thread-game renderer: frame_instances (initial capacity 1024) and spool_scratch (capacity 128) are taken, cleared and swapped back on every render() exit path, removing per-frame heap allocations. fmt/test/clippy green.

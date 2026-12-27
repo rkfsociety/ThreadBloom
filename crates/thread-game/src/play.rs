@@ -11,6 +11,11 @@ pub fn cell(level: &Level) -> [f32; 2] {
         0.758 / (level.rack.len() / level.columns) as f32,
     ]
 }
+/// The mesh is rigid. NDC has unequal pixel units on a portrait screen,
+/// so apply just one physical scale and compensate for the viewport.
+pub fn spool_shape(color: u32, scale: f32, aspect: f32, fill: f32) -> [f32; 4] {
+    [color as f32, scale / aspect, scale, fill.clamp(0., 1.)]
+}
 pub fn rack(level: &Level, i: usize) -> [f32; 2] {
     let [dx, dy] = cell(level);
     [
@@ -164,6 +169,20 @@ mod tests {
         assert!(q.reduced);
         q.sample(0.017);
         assert!(!q.reduced);
+    }
+    #[test]
+    fn spool_pixel_scale_is_uniform_in_rack_flight_and_slots() {
+        for (width, height) in [(360., 640.), (720., 1440.), (1080., 2400.)] {
+            let aspect = width / height;
+            for step in 0..=20 {
+                let t = step as f32 / 20.;
+                let scale = 0.032 + (0.068 - 0.032) * t;
+                let empty = spool_shape(1, scale, aspect, 0.);
+                let full = spool_shape(1, scale, aspect, 1.);
+                assert_eq!(&empty[..3], &full[..3]);
+                assert!((empty[1] * width - empty[2] * height).abs() < 0.0001);
+            }
+        }
     }
     #[test]
     fn every_rack_cell_fits_and_accepts_touch_near_its_edges() {
