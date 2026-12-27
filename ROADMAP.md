@@ -35,6 +35,7 @@
 
 ## 6. Game production
 - [ ] Add more original artwork and playtest the tutorial.
-- [ ] Add randomized property tests, fuzzing and save migration tests.
+- [x] Add deterministic randomized rule tests and save compatibility tests.
+- [ ] Add continuous fuzzing.
 - [ ] Tune difficulty using observed failures.
 - Acceptance requires documented playtesting and solvability checks for every shipped level.

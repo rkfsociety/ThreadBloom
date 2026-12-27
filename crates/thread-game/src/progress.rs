@@ -43,3 +43,39 @@ pub fn save(directory: &Option<PathBuf>, progress: &Progress) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn progress_round_trip_and_old_save() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("threadbloom-progress-{nonce}"));
+        std::fs::create_dir(&dir).unwrap();
+        let path = Some(dir.clone());
+        save(
+            &path,
+            &Progress {
+                current: 1,
+                unlocked: 2,
+                russian: false,
+                tutorial_done: true,
+            },
+        );
+        let saved = load(&path);
+        assert_eq!(saved.current, 1);
+        assert!(!saved.russian && saved.tutorial_done);
+        std::fs::write(dir.join("progress.json"), r#"{"current":99,"unlocked":0}"#).unwrap();
+        let old = load(&path);
+        assert_eq!(old.current, 0);
+        assert_eq!(old.unlocked, 1);
+        assert!(!old.tutorial_done);
+        std::fs::write(dir.join("progress.json"), "invalid json").unwrap();
+        assert_eq!(load(&path).unlocked, 1);
+        std::fs::remove_file(dir.join("progress.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

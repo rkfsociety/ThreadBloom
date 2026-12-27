@@ -443,6 +443,49 @@ mod tests {
         );
     }
     #[test]
+    fn generated_dependency_graphs_preserve_rules() {
+        for seed in 0..64u32 {
+            let mut rng = seed + 1;
+            let mut next = || {
+                rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                rng
+            };
+            let mut level = demo_level();
+            level.stitches.clear();
+            level.obstacles.clear();
+            level.slots = level.palette.len();
+            level.spool_capacity = 4;
+            for id in 0..24 {
+                let requires = if id > 0 && next() % 3 != 0 {
+                    vec![next() % id]
+                } else {
+                    vec![]
+                };
+                level.stitches.push(Stitch {
+                    id,
+                    position: [(id % 6) as f32 / 6., (id / 6) as f32 / 4.],
+                    color: next() % level.palette.len() as u32,
+                    length: 1,
+                    requires,
+                });
+            }
+            level.validate().unwrap();
+            let path = solve(&level, 10_000).unwrap();
+            let mut state = State::new(&level);
+            for i in path {
+                assert!(state.available(&level, i));
+                state.take(&level, i).unwrap();
+                assert!(state.take(&level, i).is_err());
+                assert!(state
+                    .slots
+                    .iter()
+                    .flatten()
+                    .all(|s| s.used < level.spool_capacity));
+            }
+            assert!(state.won());
+        }
+    }
+    #[test]
     fn detects_gate_cycles() {
         let mut level = demo_level();
         level.obstacles[0].unlock_after = vec![11];
