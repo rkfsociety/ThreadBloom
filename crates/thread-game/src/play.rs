@@ -42,6 +42,11 @@ fn bottom(l: &Level, i: usize) -> [f32; 2] {
         1. - 0.5 * l.cell_size,
     ]
 }
+// Fixed simulation step for the wind thread so animation speed never depends
+// on the display refresh rate. Backlog beyond the cap is dropped, not replayed.
+const WIND_STEP: f32 = 1. / 60.;
+/// Maximum verlet substeps applied in a single frame.
+const MAX_WIND_SUBSTEPS: usize = 5;
 pub enum Phase {
     Flight(usize),
     Wind(usize, Thread),
@@ -51,6 +56,8 @@ pub struct Animation {
     pub phase: Phase,
     pub target: usize,
     pub t: f32,
+    /// Time accumulated toward the next fixed wind substep.
+    acc: f32,
 }
 impl Animation {
     pub fn begin(state: &mut State, l: &Level, i: usize) -> Option<Self> {
@@ -58,6 +65,7 @@ impl Animation {
             target: state.activate(l, i).ok()?,
             phase: Phase::Flight(i),
             t: 0.,
+            acc: 0.,
         })
     }
     /// Return true when all automatic work has settled.
@@ -78,7 +86,14 @@ impl Animation {
             end[0] += 0.043 * phase.sin() / aspect;
             end[1] += 0.035 * phase.cos();
             let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
-            thread.step(start, end, dt);
+            // Consume accumulated frame time in fixed substeps; backlog beyond
+            // the cap is dropped so stalls cannot burst the simulation.
+            self.acc = (self.acc + dt.max(0.)).min(WIND_STEP * MAX_WIND_SUBSTEPS as f32);
+            let steps = (self.acc / WIND_STEP) as usize;
+            self.acc -= steps as f32 * WIND_STEP;
+            for _ in 0..steps {
+                thread.step(start, end, WIND_STEP);
+            }
         }
         if self.t < 1. {
             return false;
@@ -100,6 +115,7 @@ impl Animation {
             self.phase = Phase::Wind(i, Thread::new(start, slot(l, target), 12));
             self.target = target;
             self.t = 0.;
+            self.acc = 0.;
             false
         } else {
             true

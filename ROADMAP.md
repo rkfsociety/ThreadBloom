@@ -13,6 +13,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Bottom-only winding, one thread per pixel, column gravity and quotas computed on activation.
 - [x] Host replay compares every completed animation sequence with the solver.
 - [x] Solver hardening pass in thread-core: stitch-id to index map precomputed once per state replaces linear scans in exposed/obstacle_open; activation quota saturates instead of underflowing when slots over-reserve pixels (edge-case unit test added); a guard unit test now fails if assets/levels JSON files drift from LEVEL_COUNT or a level is unreachable through builtin_level. fmt/test/clippy green on host; solver semantics unchanged.
+- [x] Deterministic frame-rate independent wind animation in thread-game: WIND_STEP=1/60 with a time accumulator and MAX_WIND_SUBSTEPS=5 caps consumption per frame; thread-core gained three Thread::step unit tests covering convergence, sag and stability. fmt/test/clippy green on host, workspace tests pass 26.
 
 ## 2. Android interaction
 

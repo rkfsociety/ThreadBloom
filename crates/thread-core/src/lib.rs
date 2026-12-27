@@ -524,6 +524,44 @@ pub fn demo_level() -> Level {
 mod tests {
     use super::*;
     #[test]
+    fn step_keeps_segment_lengths_near_their_rest_length() {
+        let mut th = Thread::new([0., 0.], [1., 0.], 12);
+        let rest = th.segment;
+        for _ in 0..60 {
+            th.step([0., 0.], [1., 0.], 1. / 60.);
+        }
+        for w in th.particles.windows(2) {
+            let d = [
+                w[1].position[0] - w[0].position[0],
+                w[1].position[1] - w[0].position[1],
+            ];
+            let len = d[0].hypot(d[1]);
+            assert!((len - rest).abs() <= 0.02, "segment drifted to {len}");
+        }
+    }
+    #[test]
+    fn step_pulls_the_average_position_downward() {
+        let mut th = Thread::new([0., 0.], [1., 0.], 12);
+        for _ in 0..30 {
+            th.step([0., 0.], [1., 0.], 1. / 60.);
+        }
+        let mean_y =
+            th.particles.iter().map(|p| p.position[1]).sum::<f32>() / th.particles.len() as f32;
+        assert!(mean_y < -1e-4, "thread did not sag: {mean_y}");
+    }
+    #[test]
+    fn a_single_clamped_spike_never_blows_up_the_thread() {
+        let start = [0., 0.];
+        let end = [1., 0.];
+        let mut th = Thread::new(start, end, 12);
+        th.step(start, end, 1.0);
+        assert_eq!(th.particles[0].position, start);
+        assert_eq!(th.particles.last().unwrap().position, end);
+        for p in &th.particles {
+            assert!(p.position.iter().all(|v| v.is_finite()));
+        }
+    }
+    #[test]
     fn all_builtin_levels_solve() {
         for index in 0..LEVEL_COUNT {
             let level = builtin_level(index);
