@@ -12,6 +12,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Fixed racks from 8×8 to 10×10, five active slots, permanent orthogonal unlocks and terminal loss.
 - [x] Bottom-only winding, one thread per pixel, column gravity and quotas computed on activation.
 - [x] Host replay compares every completed animation sequence with the solver.
+- [x] Solver hardening pass in thread-core: stitch-id to index map precomputed once per state replaces linear scans in exposed/obstacle_open; activation quota saturates instead of underflowing when slots over-reserve pixels (edge-case unit test added); a guard unit test now fails if assets/levels JSON files drift from LEVEL_COUNT or a level is unreachable through builtin_level. fmt/test/clippy green on host; solver semantics unchanged.
 
 ## 2. Android interaction
 

@@ -1,6 +1,7 @@
 //! Platform-independent ThreadBloom rules, search and thread simulation.
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Stitch {
@@ -177,21 +178,48 @@ pub struct Spool {
     pub capacity: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub struct State {
     pub taken: Vec<bool>,
     pub removed: Vec<bool>,
     pub stacks: Vec<Vec<usize>>,
     pub slots: Vec<Option<Spool>>,
+    /// Stitch id to index, resolved once so dependency checks stay O(1).
+    /// Duplicate ids keep the first occurrence, matching `.position()`.
+    /// Kept out of equality and hashing: one level yields one identical map.
+    id_index: HashMap<u32, usize>,
+}
+
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        self.taken == other.taken
+            && self.removed == other.removed
+            && self.stacks == other.stacks
+            && self.slots == other.slots
+    }
+}
+impl Eq for State {}
+impl Hash for State {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.taken.hash(state);
+        self.removed.hash(state);
+        self.stacks.hash(state);
+        self.slots.hash(state);
+    }
 }
 
 impl State {
     pub fn new(level: &Level) -> Self {
+        let mut id_index = HashMap::with_capacity(level.stitches.len());
+        for (i, s) in level.stitches.iter().enumerate() {
+            id_index.entry(s.id).or_insert(i);
+        }
         Self {
             taken: vec![false; level.rack.len()],
             stacks: level.stacks(),
             removed: vec![false; level.stitches.len()],
             slots: vec![None; level.slots],
+            id_index,
         }
     }
     pub fn won(&self) -> bool {
@@ -204,13 +232,11 @@ impl State {
         if self.stacks[level.column(s)].last() != Some(&index) {
             return false;
         }
-        if !s.requires.iter().all(|id| {
-            level
-                .stitches
-                .iter()
-                .position(|v| v.id == *id)
-                .is_some_and(|i| self.removed[i])
-        }) {
+        if !s
+            .requires
+            .iter()
+            .all(|id| self.id_index.get(id).is_some_and(|&i| self.removed[i]))
+        {
             return false;
         }
         if level
@@ -218,27 +244,20 @@ impl State {
             .iter()
             .filter(|o| o.covers(s.position))
             .any(|o| {
-                !o.unlock_after.iter().all(|id| {
-                    level
-                        .stitches
-                        .iter()
-                        .position(|v| v.id == *id)
-                        .is_some_and(|i| self.removed[i])
-                })
+                !o.unlock_after
+                    .iter()
+                    .all(|id| self.id_index.get(id).is_some_and(|&i| self.removed[i]))
             })
         {
             return false;
         }
         true
     }
-    pub fn obstacle_open(&self, level: &Level, obstacle: &Obstacle) -> bool {
-        obstacle.unlock_after.iter().all(|id| {
-            level
-                .stitches
-                .iter()
-                .position(|s| s.id == *id)
-                .is_some_and(|i| self.removed[i])
-        })
+    pub fn obstacle_open(&self, _level: &Level, obstacle: &Obstacle) -> bool {
+        obstacle
+            .unlock_after
+            .iter()
+            .all(|id| self.id_index.get(id).is_some_and(|&i| self.removed[i]))
     }
     pub fn unlocked(&self, level: &Level, i: usize) -> bool {
         if i >= self.taken.len() || self.taken[i] {
@@ -287,7 +306,9 @@ impl State {
             .zip(&self.taken)
             .filter(|(c, t)| **c == color && !**t)
             .count() as u32;
-        (pixels - reserved).div_ceil(count)
+        // Slots may still hold more reserved pixels than remain unwound;
+        // degrade the quota to zero instead of underflowing u32.
+        pixels.saturating_sub(reserved).div_ceil(count)
     }
     pub fn lost(&self, level: &Level) -> bool {
         !self.won()
@@ -645,5 +666,73 @@ mod tests {
         }
         assert_eq!(t.particles[0].position, [0., 0.]);
         assert_eq!(t.particles[8].position, [1., 0.]);
+    }
+    #[test]
+    fn quota_degrades_safely_when_slots_overreserve() {
+        let l = demo_level();
+        let color = (0..l.palette.len() as u32)
+            .find(|&c| l.stitches.iter().filter(|s| s.color == c).count() >= 2)
+            .expect("multicolour palette");
+        let mut s = State::new(&l);
+        let mut first = true;
+        for (i, st) in l.stitches.iter().enumerate() {
+            if st.color != color {
+                continue;
+            }
+            if first {
+                first = false;
+            } else {
+                s.removed[i] = true;
+            }
+        }
+        // Exactly one pixel of this colour is left while a slot holds more.
+        s.slots[0] = Some(Spool {
+            color,
+            used: 0,
+            capacity: 16,
+        });
+        assert!(l.rack.contains(&color), "colour keeps a live rack cell");
+        // Previously `(pixels - reserved)` would underflow-panic in debug.
+        assert_eq!(s.capacity(&l, color), 0);
+    }
+    #[test]
+    fn level_files_match_level_count() {
+        // Anchor at the manifest and walk up structurally: verbatim Windows
+        // paths (\\?\…) never normalize "..", so relative hops would miss.
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = manifest
+            .ancestors()
+            .map(|ancestor| ancestor.join("assets/levels"))
+            .find(|candidate| candidate.is_dir())
+            .expect("bundled levels directory");
+        let mut paths = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("bundled levels directory") {
+            let path = entry.expect("level entry").path();
+            if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            {
+                paths.push(path);
+            }
+        }
+        assert_eq!(
+            paths.len(),
+            LEVEL_COUNT,
+            "assets/levels holds {} json files but LEVEL_COUNT is {}; \
+             wire a new level into builtin_level and the menu",
+            paths.len(),
+            LEVEL_COUNT
+        );
+        let bundled: Vec<String> = (0..LEVEL_COUNT).map(|i| builtin_level(i).name).collect();
+        for path in paths {
+            let name = serde_json::from_str::<Level>(&std::fs::read_to_string(&path).unwrap())
+                .expect("parse level")
+                .name;
+            assert!(
+                bundled.contains(&name),
+                "{} is not reachable through builtin_level",
+                path.display()
+            );
+        }
     }
 }
