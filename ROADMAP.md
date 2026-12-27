@@ -113,3 +113,15 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [ ] Verify readability, progression and performance on physical devices; the signed release smoke and in-place production upgrade remain CI gates.
 
 - [x] Preserve existing releases, tags and conflicting draft assets during publication; the release script refuses replacement instead of deleting external data.
+
+## 11. Dense campaign and parallel winding
+
+- [x] Add 12 dense versions of the original pictures, each with at least four times the previous thread count. New spools have fixed per-level capacity and exact color totals.
+- [x] Add queued rack cells, 5–8 configurable slots, independent flights and winding, and column fall interpolation.
+- [x] Save ordered tap and wind events. Retain revision-one and older layouts for started runs.
+- [x] Add pastel themes, icon controls and a larger portrait board. Keep the picture passive.
+- [x] Add image authoring, palette and queue controls, themes and difficulty labels to the offline editor. Add the CLI author command.
+- [x] Validate and solve all 12 bundled levels without boosters. The debug CLI completed validation and solving in 5.76 seconds on the development machine.
+- [x] Run workspace tests, formatting and Clippy, Android ARM64 Clippy, Python tests and editor syntax checks.
+- [ ] Review signed APK emulator screenshots at 360×640, 720×1440 and 1080×2400 after the release workflow.
+- [ ] Playtest the authored difficulty labels and wave progression. Measure sustained frame pacing, memory and thermal behavior on physical devices.

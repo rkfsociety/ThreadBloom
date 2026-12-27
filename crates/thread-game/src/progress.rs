@@ -3,6 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use thread_core::{Level, State, LEVEL_COUNT};
 
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub enum Action {
+    Tap(usize),
+    Wind(usize, usize),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Progress {
@@ -17,12 +23,19 @@ pub struct Progress {
     pub completed: BTreeSet<usize>,
     /// Existing runs keep their original level layouts across content revisions.
     pub legacy_levels: BTreeSet<usize>,
+    /// Started runs from the preceding campaign revision.
+    pub revision_one: BTreeSet<usize>,
     pub layout_revision: u32,
+    /// Ordered input and completed winding events for concurrent runs.
+    pub actions: Option<Vec<Action>>,
+    pub saved_actions: BTreeMap<usize, Vec<Action>>,
 }
 impl Progress {
     pub fn level(&self, index: usize) -> Level {
         if self.legacy_levels.contains(&index) {
             thread_core::legacy_builtin_level(index)
+        } else if self.revision_one.contains(&index) {
+            thread_core::revision_one_level(index)
         } else {
             thread_core::builtin_level(index)
         }
@@ -47,11 +60,62 @@ impl Default for Progress {
             saved_moves: BTreeMap::new(),
             completed: BTreeSet::new(),
             legacy_levels: BTreeSet::new(),
-            layout_revision: 1,
+            revision_one: BTreeSet::new(),
+            layout_revision: 2,
+            actions: None,
+            saved_actions: BTreeMap::new(),
         }
     }
 }
 
+pub fn replay_actions(level: &Level, actions: &[Action]) -> Option<(State, Vec<State>)> {
+    let mut state = State::new(level);
+    let mut history = Vec::new();
+    for &action in actions {
+        match action {
+            Action::Tap(i) => {
+                let before = state.clone();
+                state.activate(level, i).ok()?;
+                history.push(before);
+            }
+            Action::Wind(i, slot) if state.wind_at(level, i, slot) => {}
+            Action::Wind(..) => return None,
+        }
+    }
+    Some((state, history))
+}
+
+/// Convert an older settled tap history without changing its winding order.
+pub fn actions_from_moves(level: &Level, moves: &[usize]) -> Option<Vec<Action>> {
+    let mut state = State::new(level);
+    let mut actions = Vec::new();
+    for &i in moves {
+        state.activate(level, i).ok()?;
+        actions.push(Action::Tap(i));
+        while let Some((i, slot)) = state.wind(level) {
+            actions.push(Action::Wind(i, slot));
+        }
+    }
+    Some(actions)
+}
+
+pub fn restore(level: &Level, progress: &mut Progress) -> (State, Vec<State>) {
+    let actions = progress
+        .actions
+        .take()
+        .filter(|a| replay_actions(level, a).is_some())
+        .or_else(|| actions_from_moves(level, &progress.moves));
+    if let Some(actions) = actions {
+        let result = replay_actions(level, &actions).unwrap();
+        progress.actions = Some(actions);
+        result
+    } else {
+        progress.moves.clear();
+        progress.actions = Some(Vec::new());
+        (State::new(level), Vec::new())
+    }
+}
+#[cfg(test)]
 pub fn replay(level: &Level, moves: &[usize]) -> Option<(State, Vec<State>)> {
     let mut state = State::new(level);
     let mut history = Vec::new();
@@ -87,8 +151,17 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
                 .iter()
                 .filter_map(|(&index, moves)| (!moves.is_empty()).then_some(index)),
         );
-        progress.layout_revision = 1;
+    } else if progress.layout_revision == 1 {
+        if !progress.moves.is_empty() && !progress.legacy_levels.contains(&progress.current) {
+            progress.revision_one.insert(progress.current);
+        }
+        progress
+            .revision_one
+            .extend(progress.saved_moves.iter().filter_map(|(&i, moves)| {
+                (!moves.is_empty() && !progress.legacy_levels.contains(&i)).then_some(i)
+            }));
     }
+    progress.layout_revision = 2;
     progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
     progress.current = progress.current.min(progress.unlocked - 1);
     if legacy {
@@ -155,7 +228,10 @@ mod tests {
                 saved_moves: BTreeMap::new(),
                 completed: BTreeSet::new(),
                 legacy_levels: BTreeSet::new(),
+                revision_one: BTreeSet::new(),
                 layout_revision: 1,
+                actions: None,
+                saved_actions: BTreeMap::new(),
             },
         );
         let saved = load(&path);
@@ -209,7 +285,7 @@ mod tests {
         let (state, history) = replay(&level, &[0, 1, 8]).unwrap();
         assert_eq!(history.len(), 3);
         assert!(state.taken[8]);
-        assert!(replay(&level, &[0, 0]).is_none());
+        assert!(replay(&level, &[63, 63]).is_none());
         assert!(replay(&level, &[usize::MAX]).is_none());
     }
 }

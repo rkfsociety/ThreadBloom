@@ -4,6 +4,7 @@ use thread_core::solve;
 use thread_core::{
     analyze_alternatives, analyze_path, solve_detailed, Level, SearchStatus, Stitch,
 };
+mod dense;
 mod difficulty;
 mod original;
 mod rack;
@@ -94,6 +95,10 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
     let mut level = Level {
         name: "Image level".into(),
         slots: 5,
+        spool_capacity: None,
+        queues: vec![],
+        theme: String::new(),
+        difficulty: String::new(),
         columns: size as usize,
         cell_size: 1. / size as f32,
         rack,
@@ -166,6 +171,14 @@ fn run(args: &[String]) -> Result<(), String> {
             let size = number(size)?;
             save(output, &generate(input, size, 6, size)?)?;
         }
+        [cmd, input, output, side, colors, capacity, slots, theme, difficulty] if cmd == "author" => {
+            let level = dense::author(input, number(side)?, number(colors)? as usize,
+                number(capacity)?, number(slots)? as usize, theme, difficulty)?;
+            if solve_detailed(&level, 1000)?.path.is_none() {
+                return Err("authored level has no verified solution".into());
+            }
+            save(output, &level)?;
+        }
         [cmd, input, output, size, colors, layers] if cmd == "generate" => {
             save(output, &generate(input, number(size)?, number(colors)? as usize, number(layers)?)?)?;
         }
@@ -227,6 +240,9 @@ mod tests {
         assert!(level.stitches.iter().any(|s| !s.requires.is_empty()));
         image.put_pixel(0, 0, image::Rgb([32, 240, 32]));
         image.save(&path).unwrap();
+        let dense = dense::author(path.to_str().unwrap(), 48, 2, 32, 5, "meadow", "easy").unwrap();
+        assert_eq!(dense.stitches.len(), 2304);
+        assert!(solve(&dense, 1000).is_some());
         assert!(generate(path.to_str().unwrap(), 8, 3, 3).is_err());
         let uneven = generate(path.to_str().unwrap(), 8, 3, 8).unwrap();
         let mut state = thread_core::State::new(&uneven);

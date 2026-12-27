@@ -1,27 +1,35 @@
 # ThreadBloom
 
-An original Android embroidery puzzle. Tap a lit spool in the lower rack. Only the top row starts unlocked. Empty cells expose their four neighbors. Five slots sit between the picture and the fixed rack. Only the bottom row feeds them. One pixel winds one thread, then its column falls. A spool gets its share of unreserved matching threads when selected and disappears when full. Clear the picture before the slots jam. Undo or reset to recover. The game runs on a custom Rust, wgpu and WGSL engine in portrait orientation.
+An original portrait Android embroidery puzzle built with Rust, wgpu and WGSL.
+Tap an available spool to move it to a free slot. Spools wind in parallel from
+the bottom of the picture. Each pixel is one thread, and the column drops
+after each thread. A full spool leaves its slot. Emptying a rack cell unlocks
+its orthogonal neighbors. A cell can hold a queue of spools, with its remaining
+count shown beside it. Undo and reset are available from the toolbar.
 
-The first level guides three taps using highlighted cells. The level picker
-shows previews and unlocks levels in campaign order. Settled taps, unlocked
-levels and language are saved locally. Switching levels preserves each
-campaign run. Imported levels remain session-only.
+The campaign contains 12 manually selected pictures with several pastel themes.
+New levels use equal-capacity spools of at least 30 threads and 5–8 slots.
+The level picker preserves progress per level. Existing started runs retain
+their previous layouts. Imports are session-only.
 
 ## Install
 
 Download [ThreadBloom.apk from the latest release](https://github.com/rkfsociety/ThreadBloom/releases/latest/download/ThreadBloom.apk).
-
-Main releases require the persistent signing key. Android may require uninstalling an earlier development build before installing a new one. Uninstalling removes local progress.
+Production releases use the persistent Android signing key. Uninstalling the
+app removes local progress.
 
 ## Custom pictures
 
-Long-press the launcher icon and choose **Import level** on an Android launcher with app shortcuts. Select a JSON file in the system picker. The game reads only that document and plays it for this session. Open Levels to return to the campaign. Imports never unlock campaign levels.
-
-Imports must fit 512 KiB, 1,024 pixels, six colors, 16 gates and 16 prerequisites per stitch or gate. The solver must find a path within 4,096 expanded states. Check with `thread-tools analyze FILE 4096`. Matching bands on the spools and stitches distinguish colors.
+Long-press the launcher icon and choose **Import level** on a launcher that
+supports app shortcuts. Select a JSON file in the system picker. Imports are
+limited to 4 MiB, 4,096 pixels, six colors, 16 gates and 16 prerequisites per
+stitch or gate. The solver must find a solution within 4,096 expanded states.
+Use `thread-tools solve FILE` to verify a level before importing it.
 
 ## Develop
 
-Install Rust, JDK 17, Gradle 8.9, Android SDK 35 and NDK 27.2.12479018. Set ANDROID_HOME and ANDROID_NDK_HOME.
+Install Rust, JDK 17, Gradle 8.9, Android SDK 35 and NDK 27.2.12479018.
+Set ANDROID_HOME and ANDROID_NDK_HOME.
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
@@ -31,51 +39,34 @@ cd android
 gradle :app:assembleDebug
 ```
 
-The debug APK is under android/app/build/outputs/apk/debug. See [Android signing](android/README.md) for release configuration.
+See [Android signing](android/README.md) for release configuration.
 
-## Level tools
+## Level authoring
 
-From the repository root run `python -m http.server 8000 --bind 127.0.0.1` and open [the editor](http://127.0.0.1:8000/web/editor.html). Edit the rack as comma-separated palette indices or click a cell to paint it. Export JSON and verify it with the CLI. The browser checks structure only. Solver output is a list of zero-based rack positions, counted left to right from the top. Use five slots, at least eight full rows and eight columns, and one thread per pixel. The editor uses cell_size = 1 / picture width. The game assigns spool capacity automatically.
+Run `python -m http.server 8000 --bind 127.0.0.1` from the repository root and
+open [the development editor](http://127.0.0.1:8000/web/editor.html). Load an
+image to create a dense picture, or import and edit a JSON level. Set the
+palette size, picture resolution, theme, difficulty, capacity, slots and queues.
+The editor checks structure and dependencies. Verify the exported file with
+the CLI. Difficulty is an author label and does not change picture resolution.
 
 ```sh
+cargo run -p thread-tools -- author picture.png level.json 64 6 32 6 meadow medium
 cargo run -p thread-tools -- validate assets/levels/bloom.json
 cargo run -p thread-tools -- solve assets/levels/bloom.json
-cargo run -p thread-tools -- generate picture.png level.json 12 4 3
 cargo run -p thread-tools -- analyze level.json 100000
-cargo run -p thread-tools -- edit level.json edited.json link 2 1
-cargo run -p thread-tools -- original harbor harbor.json
-cargo run --release -p thread-tools -- stress 100
 ```
 
-The procedural illustrations and gate layouts are original work in
-`crates/thread-tools/src/original.rs`. The rack constructor rejects candidates
-without a waiting move or with fewer than one color transition per four cells;
-procedural candidates also need a proven immediately losing alternative, while
-image candidates must show an immediate loss or pressure on four slots;
-it gives up after 64 attempts rather than exporting an uncertified candidate.
-Image generation uses the same filter and may reject a simple image or layer
-configuration; add colors or dependencies and try again. A verified path is a
-constructive witness, not a proof that every move succeeds.
+Solver output contains zero-based rack cell indices in tap order. Repeated
+indices extract the next spool from the same queue. A solution certifies one
+winning path without boosters. The older `generate` and `original` commands
+produce legacy layouts for maintaining earlier content.
 
-The current campaign artwork is reproducible with `thread-tools original DESIGN
-OUTPUT SEED`. In campaign order, the design and seed pairs are harbor/14,
-lantern/5, koi/72, garden/19, moonrise/15, mushroom/11, sailfish/7 and
-orchid/33. Existing started runs retain their previous layout using the
-snapshots under `assets/legacy-levels`; new runs use the revised campaign.
-The gold underline marks an exposed key for a still-locked stitch or gate;
-pale teal marks another exposed stitch and violet marks a blocked bottom stitch.
+The dense campaign was converted from the original checked-in artwork with
+`scripts/prepare_campaign.py`. The source snapshots are in
+`assets/revision-1-levels`. Conversion expands each original pixel, balances
+colors to whole spools and constructs a verified rack order. Original
+illustrations and their source generator are in `crates/thread-tools/src/original.rs`.
+Code and original level data use the MIT license.
 
-See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.
-
-The `analyze` command reports legal and forced choices, immediately losing
-alternatives, slot pressure and waiting steps on a verified solution. Bounded
-search also counts winning alternatives, proven dead ends and unexplored
-alternatives separately. A forced-planning decision is counted only when every
-alternative tap at that particular solution state is proven losing; a state
-with any unexplored alternative cannot qualify. The shared budget is consumed
-in path and rack order;
-unknown alternatives are never counted as safe or dead. The easy/moderate/hard
-label is an uncalibrated heuristic based on these path signals, not a prediction
-of player performance or proof that a level has no deeper dead ends. The report
-marks a solution as trivial when it has no waiting, slot pressure or immediately
-losing alternatives. Rack color transitions are a separate diversity signal.
+See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md).

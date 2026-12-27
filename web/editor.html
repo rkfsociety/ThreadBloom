@@ -9,7 +9,16 @@
 <article><div><canvas id="board" width="800" height="800"></canvas><p id="message" role="status"></p></div>
 <aside>
 <label><span data-i="name"></span> <input id="name"></label>
-<label><span data-i="slots"></span> <input id="slots" type="number" readonly></label>
+<label><span data-i="slots"></span> <input id="slots" type="number" min="5" max="8"></label>
+<label><span data-i="capacity"></span> <input id="capacity" type="number" min="30" max="128"></label>
+<label><span data-i="theme"></span> <select id="theme"><option>meadow</option><option>dawn</option><option>lavender</option><option>lagoon</option></select></label>
+<label><span data-i="difficulty"></span> <select id="difficulty"><option>easy</option><option>medium</option><option>hard</option><option>nightmare</option></select></label>
+<label><span data-i="queues"></span> <textarea id="queues" rows="3" placeholder='{"0":[1,2]}'></textarea></label>
+<label><span data-i="queuecell"></span> <input id="queuecell" type="number" min="0" value="0">
+ <input id="queuecolors" placeholder="1, 2"><button id="setqueue" data-i="apply"></button></label>
+<label><span data-i="image"></span> <input id="image" type="file" accept="image/*"></label>
+<label><span data-i="resolution"></span> <select id="resolution"><option>48</option><option>64</option></select></label>
+<label><span data-i="colors"></span> <input id="colors" type="number" min="1" max="6" value="6"></label>
 <label><span data-i="patch"></span> <input type="number" step="any" min="0.015625" max="0.5" id="cell_size"></label>
 <label><span data-i="columns"></span> <input id="columns" type="number" min="8" max="16"></label>
 <label><span data-i="rack"></span> <input id="rack"></label>
@@ -18,22 +27,28 @@
 <label><span data-i="keys"></span> <input id="keys" placeholder="0, 1"></label>
 <div class="row"><button id="remove" data-i="remove"></button><button id="unlink" data-i="unlink"></button></div>
 <label><span data-i="selected"></span> <span id="selected">—</span></label>
-<label><span data-i="palette"></span> <input id="newcolor" type="color" value="#f5c45a"><button id="addcolor" data-i="add"></button></label>
+<label><span data-i="palette"></span> <input id="newcolor" type="color" value="#f5c45a"><button id="addcolor" data-i="add"></button><button id="replacecolor" data-i="replace"></button></label>
 <div class="row"><button id="validate" data-i="validate"></button><button id="export" data-i="export"></button></div>
 <label><span data-i="import"></span> <input id="file" type="file" accept=".json,application/json"></label>
 <button id="demo" data-i="demo"></button>
 </aside></article></main>
 <script type="module">
+import {makeImageLevel} from "./authoring.js";
 const $=id=>document.getElementById(id);
 const words={
 ru:{patch:"Размер стежка",columns:"Столбцы",rack:"Катушки по рядам (индексы цветов)",name:"Название",slots:"Слоты",color:"Цвет",keys:"Ключи по ID",remove:"Удалить выбранное",unlink:"Очистить связи",selected:"Выбрано",palette:"Палитра",add:"Добавить",validate:"Проверить",export:"Экспорт JSON",import:"Импорт JSON",demo:"Загрузить пример",select:"Выбрать",place:"Стежок",link:"Связь",gate:"Преграда",hint:"Выберите режим и нажмите на поле. В режиме связи сначала выберите зависимый стежок, затем ключ. Для преграды укажите ключи и два угла.",ok:"Структура корректна. Проверьте решение в CLI",bad:"Ошибка",corner:"Выберите второй угол"},
 en:{patch:"Patch size",columns:"Columns",rack:"Rack in row order (palette indices)",name:"Name",slots:"Slots",color:"Color",keys:"Key IDs",remove:"Delete selected",unlink:"Clear links",selected:"Selected",palette:"Palette",add:"Add",validate:"Validate",export:"Export JSON",import:"Import JSON",demo:"Load demo",select:"Select",place:"Stitch",link:"Link",gate:"Gate",hint:"Choose a mode and click the board. In link mode select a dependent stitch, then its key. For gates enter key IDs and two corners.",ok:"Structure valid. Check solution in CLI",bad:"Error",corner:"Select the second corner"}};
 let lang="ru",level,selected=null,mode="select",corner=null,demo;
+Object.assign(words.ru,{capacity:"Ёмкость катушки",theme:"Тема",difficulty:"Сложность",queues:"Очереди по ячейкам (JSON)",queuecell:"Ячейка и цвета очереди",apply:"Применить",replace:"Заменить цвет",image:"Создать из изображения",resolution:"Размер картины",colors:"Число цветов"});
+Object.assign(words.en,{capacity:"Spool capacity",theme:"Theme",difficulty:"Difficulty",queues:"Cell queues (JSON)",queuecell:"Cell and queue colors",apply:"Apply",replace:"Replace color",image:"Create from image",resolution:"Picture resolution",colors:"Color count"});
 const w=()=>words[lang], msg=s=>$("message").textContent=s;
 const hex=c=>"#"+c.toString(16).padStart(6,"0");
 function sync(){
  for(const id of ["name","slots","columns"]) $(id).value=level[id];
  $("cell_size").value=level.cell_size??0.1;
+ $("capacity").value=level.spool_capacity??32;
+ $("theme").value=level.theme||"meadow"; $("difficulty").value=level.difficulty||"easy";
+ $("queues").value=JSON.stringify(Object.fromEntries((level.queues||[]).map((q,i)=>[i,q]).filter(([,q])=>q.length)),null,2);
  $("rack").value=level.rack.join(", "); preview();
  $("color").replaceChildren(...level.palette.map((c,i)=>new Option(i+" · "+hex(c),i)));
  $("selected").textContent=selected??"—"; draw();
@@ -77,16 +92,42 @@ function preview(){
  }));
 }
 $("cell_size").onchange=()=>{level.cell_size=Number($("cell_size").value);draw()};
+for(const id of ["slots","capacity","theme","difficulty"]) $(id).onchange=()=>{
+ const key=id==="capacity"?"spool_capacity":id;
+ level[key]=["slots","capacity"].includes(id)?Number($(id).value):$(id).value;
+};
+$("queues").onchange=()=>{try{
+ const q=JSON.parse($("queues").value||"{}");
+ level.queues=Array.from({length:level.rack.length},(_,i)=>q[i]||[]);
+}catch(e){msg(String(e))}};
+$("setqueue").onclick=()=>{try{
+ const i=Number($("queuecell").value), q=$("queuecolors").value.split(",").filter(v=>v.trim()).map(Number);
+ if(!Number.isInteger(i)||i<0||i>=level.rack.length||q.length>9||q.some(c=>!Number.isInteger(c)||c<0||c>=level.palette.length))throw Error("queue");
+ level.queues??=Array.from({length:level.rack.length},()=>[]);
+ level.queues[i]=q;sync();check();
+}catch(e){msg(String(e))}};
+$("image").onchange=async e=>{try{
+ const image=await createImageBitmap(e.target.files[0]);
+ try {level=makeImageLevel(image,{side:Number($("resolution").value),colors:Number($("colors").value),
+ capacity:Number($("capacity").value),slots:Number($("slots").value),theme:$("theme").value,difficulty:$("difficulty").value});}
+ finally {image.close()}
+ selected=null;sync();check();
+}catch(err){msg(String(err))}};
 $("columns").onchange=()=>{level.columns=Number($("columns").value);preview()};
 $("rack").onchange=()=>{level.rack=$("rack").value.split(",").filter(v=>v.trim()).map(Number);preview()};
 function validate(l){
- if(!l||!Array.isArray(l.palette)||!l.palette.length||!Array.isArray(l.stitches)||l.slots!==5)throw Error("level");
+ if(!l||!Array.isArray(l.palette)||!l.palette.length||!Array.isArray(l.stitches)||!Number.isInteger(l.slots)||l.slots<5||l.slots>8)throw Error("level");
+ const queues=l.queues||[];
+ if(!Array.isArray(queues)||queues.length>l.rack.length||queues.filter(q=>q.length).length>10||queues.some(q=>!Array.isArray(q)||q.length>9||q.some(c=>!Number.isInteger(c)||c<0||c>=l.palette.length)))throw Error("queues");
+ if(l.spool_capacity!==undefined&&(!Number.isInteger(l.spool_capacity)||l.spool_capacity<30))throw Error("capacity");
+ if(queues.some(q=>q.length)&&l.spool_capacity===undefined)throw Error("queues require capacity");
  if(l.cell_size!==undefined&&(!Number.isFinite(l.cell_size)||l.cell_size<=0||l.cell_size>0.5))throw Error("cell_size");
  if(!l.stitches.length||!Number.isInteger(l.columns)||l.columns<8||l.columns>16||!Array.isArray(l.rack)||l.rack.length%l.columns||l.rack.length<8*l.columns||l.rack.length>16*l.columns||l.rack.some(c=>!Number.isInteger(c)||c<0||c>=l.palette.length))throw Error("rack");
  for(const [i,c] of l.palette.entries()){
   if(!Number.isInteger(c)||c<0||c>0xffffff)throw Error("palette");
-  const count=l.stitches.filter(s=>s.color===i).length, spools=l.rack.filter(v=>v===i).length;
+  const count=l.stitches.filter(s=>s.color===i).length, spools=l.rack.filter(v=>v===i).length+queues.flat().filter(v=>v===i).length;
   if(count<spools||(count&&!spools))throw Error("spools #"+i);
+  if(l.spool_capacity!==undefined&&count!==spools*l.spool_capacity)throw Error("incomplete spools #"+i);
  }
  const ids=new Set(l.stitches.map(s=>s.id));
  if(ids.size!==l.stitches.length)throw Error("duplicate ID");
@@ -144,6 +185,7 @@ $("remove").onclick=()=>{if(selected===null)return;
 $("unlink").onclick=()=>{const s=level.stitches.find(s=>s.id===selected);if(s)s.requires=[];draw()};
 $("name").onchange=()=>level.name=$("name").value;
 $("addcolor").onclick=()=>{level.palette.push(parseInt($("newcolor").value.slice(1),16));sync()};
+$("replacecolor").onclick=()=>{level.palette[Number($("color").value)]=parseInt($("newcolor").value.slice(1),16);sync()};
 $("validate").onclick=check;
 
 $("export").onclick=()=>{if(!check())return;const u=URL.createObjectURL(new Blob([JSON.stringify(level,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="level.json";a.click();URL.revokeObjectURL(u)};

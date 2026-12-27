@@ -1,5 +1,6 @@
 """Exercise the actual release APK on a clean portrait Android emulator."""
 from pathlib import Path
+import json
 import re
 import struct
 import xml.etree.ElementTree as ET
@@ -183,7 +184,10 @@ def tap_and_settle(x, y, timeout=30):
 def play_bloom():
     # The introductory rack has a certified row-major path. Wait for the
     # actual rendered surface to settle after each tap, excluding system bars.
-    order = [0, 1, 8] + [i for i in range(64) if i not in (0, 1, 8)]
+    level = json.loads(Path("assets/levels/bloom.json").read_text(encoding="utf-8"))
+    queues = level.get("queues", [])
+    order = [i for depth in range(10) for i in range(len(level["rack"]))
+             if depth < 1 + (len(queues[i]) if i < len(queues) else 0)]
     for move, i in enumerate(order):
         x = round(14.4 + (i % 8 + 0.5) * 86.4)
         y = round(856.8 + (i // 8 + 0.5) * 68.22)
@@ -259,16 +263,19 @@ def main():
     screen("rejection-after")
     if not unchanged_board_and_slots(board, capture()):
         raise RuntimeError("Picture or slots changed after a rejected tap")
+    # Three taps can enter separate slots before their flights finish.
+    for cell in (0, 1, 2):
+        tap(round(14.4 + (cell + 0.5) * 86.4), 891, 0)
+    screen("parallel-flight")
+    tap(90, 62)
+    check("reset", False)
     play_bloom()
     check("won", True)
     check_finished_art()
     tap(360, 1073)
     check("leaf", False)
-    # All five spools wait on the golden key at the left of the bottom row.
-    for i in [1, 2, 3, 5, 6]:
-        tap_and_settle(round(14.4 + (i + 0.5) * 86.4), 887)
-    check("lost", True)
-    tap(360, 1073)
+    tap_and_settle(round(14.4 + 0.5 * 86.4), 891)
+    tap(270, 62)
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(1)
@@ -284,6 +291,11 @@ def main():
         if len(set(small[::4096])) < 10:
             raise RuntimeError("Small surface did not render")
         (OUT / "small.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        adb("shell", "wm", "size", "1080x2400")
+        adb("shell", "wm", "density", "420")
+        time.sleep(5)
+        capture(1080, 2400)
+        (OUT / "large.png").write_bytes(adb("exec-out", "screencap", "-p"))
     finally:
         adb("shell", "wm", "size", "720x1440")
         adb("shell", "wm", "density", "280")

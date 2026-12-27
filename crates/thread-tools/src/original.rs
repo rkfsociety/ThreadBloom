@@ -346,6 +346,10 @@ pub fn generate_with_seed(design: &str, seed: u32) -> Result<Level, String> {
         cell_size: 1. / SIDE as f32,
         rack,
         slots: 5,
+        spool_capacity: None,
+        queues: vec![],
+        theme: String::new(),
+        difficulty: String::new(),
         stitches,
         obstacles,
     };

@@ -38,10 +38,10 @@ pub(crate) struct Instance {
 pub(crate) struct Scene<'a> {
     pub(crate) level: &'a Level,
     pub(crate) state: &'a State,
-    pub(crate) animation: Option<&'a Animation>,
+    pub(crate) animations: &'a [Option<Animation>],
+    pub(crate) falls: &'a [f32],
     pub(crate) russian: bool,
     pub(crate) menu: Option<(&'a progress::Progress, usize)>,
-    pub(crate) tutorial: Option<usize>,
     pub(crate) feedback: Option<play::Feedback>,
     pub(crate) transition: f32,
     pub(crate) completion: Option<bool>,
@@ -254,10 +254,10 @@ impl Gpu {
         let Scene {
             level,
             state,
-            animation,
+            animations,
+            falls,
             russian,
             menu,
-            tutorial,
             feedback,
             transition,
             completion,
@@ -268,7 +268,12 @@ impl Gpu {
         let (center, size) = self.layout();
         instances.push(Instance {
             position: [0., 0.],
-            color: [0.055, 0.12, 0.14, 1.],
+            color: match level.theme.as_str() {
+                "dawn" => [0.69, 0.43, 0.46, 1.],
+                "lavender" => [0.49, 0.45, 0.68, 1.],
+                "meadow" => [0.43, 0.65, 0.49, 1.],
+                _ => [0.42, 0.63, 0.65, 1.],
+            },
             shape: [9., 1., 1., 0.],
         });
         instances.push(Instance {
@@ -302,14 +307,7 @@ impl Gpu {
             }
         } else {
             for (x, col) in state.stacks.iter().enumerate() {
-                let fall = match animation {
-                    Some(Animation {
-                        phase: Phase::Fall(j),
-                        t,
-                        ..
-                    }) if *j == x => 1. - t * t,
-                    _ => 0.,
-                };
+                let fall = falls.get(x).copied().unwrap_or(0.);
                 for (height, &i) in col.iter().rev().enumerate() {
                     let stitch = &level.stitches[i];
                     let pos = self.point([
@@ -325,7 +323,11 @@ impl Gpu {
                             *c *= 0.42;
                         }
                     }
-                    let r = match animation {
+                    let r = match animations
+                        .iter()
+                        .flatten()
+                        .find(|a| matches!(a.phase, Phase::Wind(j, _) if j == i))
+                    {
                         Some(Animation {
                             phase: Phase::Wind(j, _),
                             t,
@@ -379,7 +381,7 @@ impl Gpu {
                 shape: [5., size[0], size[1], 0.],
             });
         }
-        let lost = animation.is_none() && state.lost(level);
+        let lost = animations.iter().all(Option::is_none) && state.lost(level);
         let modal = menu.is_some() || completion.is_some() || lost;
         self.spool_scratch.clear();
         let [dx, dy] = play::cell(level);
@@ -390,37 +392,31 @@ impl Gpu {
             shape: [6., 0.993, 0.39, 0.],
         });
         let colors = play::winding_colors(level, state);
-        let (occupied, risk) = play::slot_risk(state);
-        for (i, &id) in level.rack.iter().enumerate() {
+        let (_, risk) = play::slot_risk(state);
+        for i in 0..level.rack.len() {
             let position = play::rack(level, i);
             let hint = play::move_hint(level, state, &colors, i);
             let unlocked = hint != play::MoveHint::Locked;
             instances.push(Instance {
                 position,
                 color: if let Some(f) = feedback.filter(|f| f.cell == i) {
-                    [
-                        0.48 + 0.18 * (f.remaining * 30.).sin().abs(),
-                        0.15,
-                        0.10,
-                        1.,
-                    ]
-                } else if unlocked {
-                    if tutorial.is_some_and(|step| play::TUTORIAL_TAPS[step] == i) {
-                        [0.68, 0.45, 0.17, 1.]
-                    } else {
-                        [0.16, 0.31, 0.30, 1.]
+                    match f.reason {
+                        play::Rejection::Locked => [0.52, 0.36, 0.46, 1.],
+                        play::Rejection::Full => [
+                            0.48 + 0.18 * (f.remaining * 30.).sin().abs(),
+                            0.15,
+                            0.10,
+                            1.,
+                        ],
                     }
+                } else if unlocked {
+                    [0.16, 0.31, 0.30, 1.]
                 } else {
                     [0.075, 0.12, 0.13, 1.]
                 },
                 shape: [6., dx * 0.487, dy * 0.481, 0.],
             });
-            if unlocked
-                && !state.taken[i]
-                && animation.is_none()
-                && !modal
-                && tutorial.is_none_or(|step| play::TUTORIAL_TAPS[step] == i)
-            {
+            if unlocked && !state.taken[i] && !modal {
                 // Gold marks immediate winding; teal marks a legal waiting spool.
                 let color = match hint {
                     play::MoveHint::Winds => [0.85, 0.61, 0.23, 1.],
@@ -442,8 +438,19 @@ impl Gpu {
                     shape: [6., dx * 0.12, dy * 0.025, 0.],
                 });
             }
-            if state.taken[i] {
+            let Some(id) = level.rack_color(i, state.extracted[i]) else {
                 continue;
+            };
+            let remaining = (level.rack_count(i) - state.extracted[i]).to_string();
+            if level.rack_count(i) > 1 {
+                let px = (dy * 0.012).min(dx * aspect * 0.018);
+                self.text(
+                    &mut instances,
+                    &remaining,
+                    [position[0] + dx * 0.19, position[1] - dy * 0.14 + 6. * px],
+                    px,
+                    aspect,
+                );
             }
             instances.push(Instance {
                 position: [
@@ -480,39 +487,11 @@ impl Gpu {
                 color: [0.065, 0.13, 0.14, 1.],
                 shape: [7., (sy * 1.08 / aspect).min(0.145), sy * 1.02, 0.],
             });
-            if spool.is_none() {
-                let digit = (i + 1).to_string();
-                let px = 0.004;
-                self.text(
-                    &mut instances,
-                    &digit,
-                    [position[0] - 5. * px / aspect, position[1] + 7. * px],
-                    px,
-                    aspect,
-                );
-            }
             let Some(spool) = spool else { continue };
-            let remaining = (spool.capacity - spool.used).to_string();
-            let px = 0.0026_f32.min(aspect * 0.15 / (12. * remaining.len() as f32));
-            instances.push(Instance {
-                position: [position[0], -0.15],
-                color: [0.025, 0.065, 0.075, 1.],
-                shape: [6., 0.099, 0.021, 0.],
-            });
-            self.text(
-                &mut instances,
-                &remaining,
-                [
-                    position[0] - (remaining.len() as f32 * 6. - 1.) * px / aspect,
-                    -0.15 + 6. * px,
-                ],
-                px,
-                aspect,
-            );
             let mut fill = spool.used as f32;
             let mut turn = 0.;
-            let mut h = sy;
-            if let Some(a) = animation.filter(|a| a.target == i) {
+            let h = scale;
+            if let Some(a) = animations.get(i).and_then(Option::as_ref) {
                 match a.phase {
                     Phase::Flight(from) => {
                         let start = play::rack(level, from);
@@ -522,13 +501,12 @@ impl Gpu {
                             position[j] = start[j] + (position[j] - start[j]) * t
                         }
                         position[1] += 0.18 * t * (1. - t);
-                        h = scale + (sy - scale) * t;
                     }
                     Phase::Wind(..) => {
                         fill += a.t;
                         turn = a.t;
                     }
-                    Phase::Fall(_) => {}
+                    Phase::Waiting => {}
                 }
             }
             let color = rgb(level.palette[spool.color as usize]);
@@ -557,72 +535,72 @@ impl Gpu {
                 shape: [6., 0.5 * fraction, 0.013, 0.],
             });
         }
-        if let Some(Animation {
-            phase: Phase::Flight(from),
-            target,
-            t,
-            ..
-        }) = animation
-        {
-            let start = play::rack(level, *from);
-            let end = play::slot(level, *target);
-            let ease = |v: f32| v * v * v * (10. + v * (6. * v - 15.));
-            for n in 1..=4 {
-                let v = ease((t - n as f32 * 0.045).max(0.));
-                let r = scale * (0.25 - n as f32 * 0.045) * (1. - t);
-                instances.push(Instance {
-                    position: [
-                        start[0] + (end[0] - start[0]) * v,
-                        start[1] + (end[1] - start[1]) * v + 0.18 * v * (1. - v),
-                    ],
-                    color: [0.85, 0.62, 0.28, 0.32 - n as f32 * 0.045],
-                    shape: [2., r / aspect, r, 0.],
-                });
+        for animation in animations.iter().flatten() {
+            if let Animation {
+                phase: Phase::Flight(from),
+                target,
+                t,
+                ..
+            } = animation
+            {
+                let start = play::rack(level, *from);
+                let end = play::slot(level, *target);
+                let ease = |v: f32| v * v * v * (10. + v * (6. * v - 15.));
+                for n in 1..=4 {
+                    let v = ease((t - n as f32 * 0.045).max(0.));
+                    let r = scale * (0.25 - n as f32 * 0.045) * (1. - t);
+                    instances.push(Instance {
+                        position: [
+                            start[0] + (end[0] - start[0]) * v,
+                            start[1] + (end[1] - start[1]) * v + 0.18 * v * (1. - v),
+                        ],
+                        color: [0.85, 0.62, 0.28, 0.32 - n as f32 * 0.045],
+                        shape: [2., r / aspect, r, 0.],
+                    });
+                }
             }
-        }
-        if let Some(
-            a @ Animation {
+            if let a @ Animation {
                 phase: Phase::Wind(i, thread),
                 ..
-            },
-        ) = animation
-        {
-            let color = level.palette[level.stitches[*i].color as usize];
-            // Short-lived fibers peel from the bottom stitch toward the bobbin.
-            let origin = self.point([
-                (level.column(&level.stitches[*i]) as f32 + 0.5) * level.cell_size,
-                1. - 0.5 * level.cell_size,
-            ]);
-            let end = play::slot(level, a.target);
-            let t = a.t;
-            for n in 0..4 {
-                let v = (t * 1.45 - n as f32 * 0.11).clamp(0., 1.);
-                if v <= 0. || v >= 1. {
-                    continue;
-                }
-                let spread = n as f32 - 1.5;
-                instances.push(Instance {
-                    position: [
-                        origin[0] + (end[0] - origin[0]) * v + spread * 0.014 * v / aspect,
-                        origin[1] + (end[1] - origin[1]) * v - 0.09 * v * (1. - v),
-                    ],
-                    color: rgb(color),
-                    shape: [4., 0.009 * (1. - v), aspect, spread * 0.7],
-                });
-            }
-            for pair in thread.particles.windows(2) {
-                let a = [pair[0].position[0] / aspect, pair[0].position[1]];
-                let b = [pair[1].position[0] / aspect, pair[1].position[1]];
-                let dx = (b[0] - a[0]) * aspect;
-                let dy = b[1] - a[1];
-                let len = (dx * dx + dy * dy).sqrt();
-                let angle = dy.atan2(dx);
-                if len > 0.0001 {
+            } = animation
+            {
+                let color = level.palette[level.stitches[*i].color as usize];
+                // Short-lived fibers peel from the bottom stitch toward the bobbin.
+                let origin = self.point([
+                    (level.column(&level.stitches[*i]) as f32 + 0.5) * level.cell_size,
+                    1. - 0.5 * level.cell_size,
+                ]);
+                let end = play::slot(level, a.target);
+                let t = a.t;
+                for n in 0..4 {
+                    let v = (t * 1.45 - n as f32 * 0.11).clamp(0., 1.);
+                    if v <= 0. || v >= 1. {
+                        continue;
+                    }
+                    let spread = n as f32 - 1.5;
                     instances.push(Instance {
-                        position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
+                        position: [
+                            origin[0] + (end[0] - origin[0]) * v + spread * 0.014 * v / aspect,
+                            origin[1] + (end[1] - origin[1]) * v - 0.09 * v * (1. - v),
+                        ],
                         color: rgb(color),
-                        shape: [4., len * 0.5 + 0.0015, aspect, angle],
+                        shape: [4., 0.009 * (1. - v), aspect, spread * 0.7],
                     });
+                }
+                for pair in thread.particles.windows(2) {
+                    let a = [pair[0].position[0] / aspect, pair[0].position[1]];
+                    let b = [pair[1].position[0] / aspect, pair[1].position[1]];
+                    let dx = (b[0] - a[0]) * aspect;
+                    let dy = b[1] - a[1];
+                    let len = (dx * dx + dy * dy).sqrt();
+                    let angle = dy.atan2(dx);
+                    if len > 0.0001 {
+                        instances.push(Instance {
+                            position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
+                            color: rgb(color),
+                            shape: [4., len * 0.5 + 0.0015, aspect, angle],
+                        });
+                    }
                 }
             }
         }
@@ -793,80 +771,9 @@ impl Gpu {
                 aspect,
             );
         }
-        if let Some(step) = tutorial {
-            instances.push(Instance {
-                position: [0., 0.047],
-                color: [0.045, 0.10, 0.11, 1.],
-                shape: [6., 0.84, 0.025, 0.],
-            });
-            let label = if russian {
-                ["1 НАЖМИ ЗОЛОТУЮ", "2 НИТЬ ИДЕТ СНИЗУ", "3 ОТКРОЙ СОСЕДЕЙ"][step]
-            } else {
-                ["1 TAP GOLD SPOOL", "2 WIND FROM BELOW", "3 OPEN A NEIGHBOR"][step]
-            };
-            let scale = 0.0030_f32.min(1.58 * aspect / (label.chars().count() as f32 * 12.));
-            let width = label.chars().count() as f32 * scale * 12. / aspect;
-            self.text(
-                &mut instances,
-                label,
-                [-width / 2., 0.047 + 6. * scale],
-                scale,
-                aspect,
-            );
-        }
-        if menu.is_none() && tutorial.is_none() && completion.is_none() && !lost {
-            let label = if let Some(f) = feedback {
-                match (f.reason, russian) {
-                    (play::Rejection::Locked, true) => "ОТКРОЙ СОСЕДЕЙ",
-                    (play::Rejection::Locked, false) => "OPEN A NEIGHBOR",
-                    (play::Rejection::Full, true) => "НЕТ СЛОТОВ",
-                    (play::Rejection::Full, false) => "NO FREE SLOT",
-                    (play::Rejection::Guided, true) => "НАЖМИ ЗОЛОТУЮ",
-                    (play::Rejection::Guided, false) => "TAP GOLD SPOOL",
-                }
-                .to_owned()
-            } else if transition > 0. {
-                if russian {
-                    "УРОВЕНЬ ГОТОВ"
-                } else {
-                    "LEVEL READY"
-                }
-                .to_owned()
-            } else if risk {
-                if russian {
-                    "МАЛО МЕСТА"
-                } else {
-                    "SLOTS LOW"
-                }
-                .to_owned()
-            } else {
-                format!(
-                    "{} {}/{}",
-                    if russian { "СЛОТЫ" } else { "SLOTS" },
-                    occupied,
-                    level.slots
-                )
-            };
-            let px = 0.0026_f32.min(1.50 * aspect / (label.chars().count() as f32 * 12.));
-            instances.push(Instance {
-                position: [0., 0.056],
-                color: [0.035, 0.09, 0.10, 1.],
-                shape: [6., 0.84, 0.026, 0.],
-            });
-            self.text(
-                &mut instances,
-                &label,
-                [
-                    -(label.chars().count() as f32 * 6. - 1.) * px / aspect,
-                    0.056 + 6. * px,
-                ],
-                px,
-                aspect,
-            );
-        }
         if let Some(has_next) = completion
             .or(lost.then_some(false))
-            .filter(|_| menu.is_none() && tutorial.is_none())
+            .filter(|_| menu.is_none())
         {
             // Keep the finished picture visible above the result panel.
             instances.push(Instance {
@@ -874,12 +781,6 @@ impl Gpu {
                 color: [0.035, 0.085, 0.10, 1.],
                 shape: [5., 1., 0.43, 0.],
             });
-            let title = match (lost, russian) {
-                (true, true) => "НЕТ МЕСТА",
-                (true, false) => "SLOTS FULL",
-                (false, true) => "ГОТОВО",
-                (false, false) => "WELL DONE",
-            };
             let primary = match (lost, has_next, russian) {
                 (true, _, true) => "НАЗАД",
                 (true, _, false) => "UNDO",
@@ -888,32 +789,17 @@ impl Gpu {
                 (false, false, true) => "УРОВНИ",
                 (false, false, false) => "LEVELS",
             };
-            let detail = if lost {
-                if russian {
-                    "ОТМЕНИ ХОД"
-                } else {
-                    "UNDO A MOVE"
-                }
-                .to_owned()
-            } else {
-                format!(
-                    "{} {}/{}",
-                    if russian { "НИТЕЙ" } else { "THREADS" },
-                    level.stitches.len(),
-                    level.stitches.len()
-                )
-            };
-            let px = 0.0026_f32.min(1.30 * aspect / (detail.chars().count() as f32 * 12.));
-            self.text(
-                &mut instances,
-                &detail,
-                [
-                    -(detail.chars().count() as f32 * 6. - 1.) * px / aspect,
-                    -0.35 + 6. * px,
-                ],
-                px,
-                aspect,
-            );
+            for angle in if lost { [0.785, -0.785] } else { [0.65, -0.35] } {
+                instances.push(Instance {
+                    position: [0., -0.23],
+                    color: if lost {
+                        [0.82, 0.42, 0.36, 1.]
+                    } else {
+                        [0.60, 0.83, 0.64, 1.]
+                    },
+                    shape: [4., 0.028, aspect, angle],
+                });
+            }
             let reset = if russian { "СБРОС" } else { "RESET" };
             for y in [-0.49, -0.77] {
                 instances.push(Instance {
@@ -926,7 +812,7 @@ impl Gpu {
                     shape: [6., 0.73, 0.105, 0.],
                 });
             }
-            for (label, y) in [(title, -0.23), (primary, -0.49), (reset, -0.77)] {
+            for (label, y) in [(primary, -0.49), (reset, -0.77)] {
                 let px = pixel.min(1.30 * aspect / (label.chars().count() as f32 * 12.));
                 self.text(
                     &mut instances,
@@ -956,17 +842,6 @@ impl Gpu {
                 });
             }
         }
-        let count = state.removed.iter().filter(|v| **v).count();
-        let progress = format!("{}/{}", count, level.stitches.len());
-        if menu.is_none() {
-            self.text(
-                &mut instances,
-                &progress,
-                [-0.13, -0.959],
-                pixel.min(aspect * 0.004),
-                aspect,
-            );
-        }
         let (reset, undo, language) = if russian {
             ("СБРОС", "НАЗАД", "ЯЗЫК")
         } else {
@@ -993,6 +868,53 @@ impl Gpu {
                 color: [0.065, 0.16, 0.17, 1.],
                 shape: [6., 0.234, 0.056, 0.],
             });
+            if menu.is_none() {
+                let mut line = |a: [f32; 2], b: [f32; 2]| {
+                    let dx = b[0] - a[0];
+                    let dy = b[1] - a[1];
+                    instances.push(Instance {
+                        position: [
+                            x + (a[0] + b[0]) * 0.5 / aspect,
+                            0.914 + (a[1] + b[1]) * 0.5,
+                        ],
+                        color: [0.85, 0.89, 0.79, 1.],
+                        shape: [4., (dx * dx + dy * dy).sqrt() * 0.5, aspect, dy.atan2(dx)],
+                    });
+                };
+                match i {
+                    0 | 1 => {
+                        let sign = if i == 0 { 1. } else { -1. };
+                        for k in 0..14 {
+                            let point = |n: usize| {
+                                let a = -2.5 + n as f32 * 0.36;
+                                [sign * 0.024 * a.cos(), 0.024 * a.sin()]
+                            };
+                            line(point(k), point(k + 1));
+                        }
+                        line([sign * 0.024, -0.002], [sign * 0.009, 0.008]);
+                        line([sign * 0.024, -0.002], [sign * 0.036, 0.010]);
+                    }
+                    2 => {
+                        for a in [-0.014, 0.014] {
+                            for b in [-0.014, 0.014] {
+                                line([a - 0.007, b], [a + 0.007, b]);
+                            }
+                        }
+                    }
+                    _ => {
+                        for k in 0..20 {
+                            let p = |n: usize| {
+                                let a = n as f32 * std::f32::consts::TAU / 20.;
+                                [0.025 * a.cos(), 0.025 * a.sin()]
+                            };
+                            line(p(k), p(k + 1));
+                        }
+                        line([-0.025, 0.], [0.025, 0.]);
+                        line([0., -0.025], [0., 0.025]);
+                    }
+                }
+                continue;
+            }
             let scale = pixel.min(0.41 * aspect / (label.chars().count() as f32 * 12.));
             self.text(
                 &mut instances,

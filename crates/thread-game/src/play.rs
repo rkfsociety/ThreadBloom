@@ -13,8 +13,8 @@ pub fn cell(level: &Level) -> [f32; 2] {
 }
 /// The mesh is rigid. NDC has unequal pixel units on a portrait screen,
 /// so apply just one physical scale and compensate for the viewport.
-pub fn spool_shape(color: u32, scale: f32, aspect: f32, fill: f32) -> [f32; 4] {
-    [color as f32, scale / aspect, scale, fill.clamp(0., 1.)]
+pub fn spool_shape(_color: u32, scale: f32, aspect: f32, fill: f32) -> [f32; 4] {
+    [0., scale / aspect, scale, fill.clamp(0., 1.)]
 }
 pub fn rack(level: &Level, i: usize) -> [f32; 2] {
     let [dx, dy] = cell(level);
@@ -37,8 +37,8 @@ pub fn slot(level: &Level, i: usize) -> [f32; 2] {
     [((i as f32 + 0.5) / level.slots as f32 - 0.5) * 1.78, -0.058]
 }
 pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
-    let side = (aspect * 0.96).min(0.365);
-    ([0., 0.455], [side / aspect, side])
+    let side = (aspect * 0.97).min(0.415);
+    ([0., 0.435], [side / aspect, side])
 }
 
 /// Two-column level picker. Rendering and input share these bounds.
@@ -71,8 +71,6 @@ pub fn menu_hit(count: usize, x: f32, y: f32) -> Option<usize> {
 pub fn menu_close_hit(x: f32, y: f32) -> bool {
     x.abs() < 0.43 && (y + 0.79).abs() < 0.075
 }
-
-pub const TUTORIAL_TAPS: [usize; 3] = [0, 1, 8];
 
 pub fn toolbar_hit(x: f32, y: f32) -> Option<usize> {
     if (y - 0.914).abs() > 0.056 {
@@ -143,7 +141,10 @@ pub fn move_hint(level: &Level, state: &State, colors: &[bool], i: usize) -> Mov
         MoveHint::Locked
     } else if state.slots.iter().all(Option::is_some) {
         MoveHint::Full
-    } else if colors[level.rack[i] as usize] {
+    } else if level
+        .rack_color(i, state.extracted[i])
+        .is_some_and(|c| colors[c as usize])
+    {
         MoveHint::Winds
     } else {
         MoveHint::Waiting
@@ -159,7 +160,6 @@ pub fn slot_risk(state: &State) -> (usize, bool) {
 pub enum Rejection {
     Locked,
     Full,
-    Guided,
 }
 
 #[derive(Clone, Copy)]
@@ -203,7 +203,7 @@ const MAX_WIND_SUBSTEPS: usize = 5;
 pub enum Phase {
     Flight(usize),
     Wind(usize, Thread),
-    Fall(usize),
+    Waiting,
 }
 pub struct Animation {
     pub phase: Phase,
@@ -221,69 +221,167 @@ impl Animation {
             acc: 0.,
         })
     }
-    /// Return true when all automatic work has settled.
-    pub fn advance(&mut self, state: &mut State, l: &Level, aspect: f32, dt: f32) -> bool {
-        let duration = match self.phase {
-            Phase::Flight(_) => 0.34,
-            Phase::Wind(..) => 0.060,
-            Phase::Fall(_) => 0.075,
-        };
-        self.t = (self.t + dt / duration).min(1.);
-        if let Phase::Wind(i, thread) = &mut self.phase {
-            let [x, y] = bottom(l, *i);
-            let (c, s) = layout(aspect);
-            let mut end = slot(l, self.target);
-            // Keep the thread attached to the shrinking patch and traverse
-            // the bobbin as it winds, instead of detaching mid-flight.
-            let phase = self.t * std::f32::consts::TAU;
-            end[0] += 0.043 * phase.sin() / aspect;
-            end[1] += 0.035 * phase.cos();
-            let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
-            // Consume accumulated frame time in fixed substeps; backlog beyond
-            // the cap is dropped so stalls cannot burst the simulation.
-            self.acc = (self.acc + dt.max(0.)).min(WIND_STEP * MAX_WIND_SUBSTEPS as f32);
-            let steps = (self.acc / WIND_STEP) as usize;
-            self.acc -= steps as f32 * WIND_STEP;
-            for _ in 0..steps {
-                thread.step(
-                    thread_point(start, aspect),
-                    thread_point(end, aspect),
-                    WIND_STEP,
-                );
+}
+
+impl Animation {
+    fn waiting(target: usize) -> Self {
+        Self {
+            phase: Phase::Waiting,
+            target,
+            t: 0.,
+            acc: 0.,
+        }
+    }
+
+    fn advance_parallel(&mut self, aspect: f32, dt: f32, level: &Level) -> Option<usize> {
+        match &mut self.phase {
+            Phase::Flight(_) => {
+                self.t = (self.t + dt.max(0.) / 0.34).min(1.);
+                if self.t >= 1. {
+                    self.phase = Phase::Waiting;
+                    self.t = 0.;
+                }
+            }
+            Phase::Wind(i, thread) => {
+                self.t = (self.t + dt.max(0.) / 0.060).min(1.);
+                let [x, y] = bottom(level, *i);
+                let (c, s) = layout(aspect);
+                let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
+                let mut end = slot(level, self.target);
+                let angle = self.t * std::f32::consts::TAU;
+                end[0] += 0.043 * angle.sin() / aspect;
+                end[1] += 0.035 * angle.cos();
+                self.acc = (self.acc + dt.max(0.)).min(WIND_STEP * MAX_WIND_SUBSTEPS as f32);
+                let steps = (self.acc / WIND_STEP) as usize;
+                self.acc -= steps as f32 * WIND_STEP;
+                for _ in 0..steps {
+                    thread.step(
+                        thread_point(start, aspect),
+                        thread_point(end, aspect),
+                        WIND_STEP,
+                    );
+                }
+                if self.t >= 1. {
+                    let index = *i;
+                    self.phase = Phase::Waiting;
+                    self.t = 0.;
+                    self.acc = 0.;
+                    return Some(index);
+                }
+            }
+            Phase::Waiting => {}
+        }
+        None
+    }
+}
+
+/// Each slot owns its flight and at most one exposed column while winding.
+#[derive(Default)]
+pub struct Animations {
+    pub slots: Vec<Option<Animation>>,
+    pub falls: Vec<f32>,
+}
+impl Animations {
+    pub fn is_some(&self) -> bool {
+        self.slots.iter().any(Option::is_some) || self.falls.iter().any(|&t| t > 0.)
+    }
+    pub fn is_none(&self) -> bool {
+        !self.is_some()
+    }
+    pub fn resume(&mut self, state: &State) {
+        self.falls.clear();
+        self.slots = state
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(i, s)| s.as_ref().map(|_| Animation::waiting(i)))
+            .collect();
+    }
+    pub fn insert(&mut self, animation: Animation, count: usize) {
+        self.slots.resize_with(count, || None);
+        let target = animation.target;
+        self.slots[target] = Some(animation);
+    }
+    pub fn tick(
+        &mut self,
+        state: &mut State,
+        level: &Level,
+        aspect: f32,
+        dt: f32,
+    ) -> Vec<crate::progress::Action> {
+        use crate::progress::Action;
+        self.slots.resize_with(state.slots.len(), || None);
+        self.falls.resize(level.side(), 0.);
+        for fall in &mut self.falls {
+            *fall = (*fall - dt.max(0.) / 0.060).max(0.);
+        }
+        let mut events = Vec::new();
+        for (slot, animation) in self.slots.iter_mut().enumerate() {
+            if let Some(a) = animation {
+                if let Some(i) = a.advance_parallel(aspect, dt, level) {
+                    if state.wind_at(level, i, slot) {
+                        self.falls[level.column(&level.stitches[i])] = 1.;
+                        events.push(Action::Wind(i, slot));
+                    }
+                }
+            }
+            if state.slots[slot].is_none() {
+                *animation = None;
             }
         }
-        if self.t < 1. {
-            return false;
-        }
-        if let Phase::Wind(i, _) = self.phase {
-            let col = l.column(&l.stitches[i]);
-            let event = state.wind(l);
-            debug_assert_eq!(event, Some((i, self.target)));
-            if !state.stacks[col].is_empty() {
-                self.phase = Phase::Fall(col);
-                self.t = 0.;
-                return false;
+        let mut reserved: std::collections::HashSet<usize> = self
+            .slots
+            .iter()
+            .flatten()
+            .filter_map(|a| {
+                if let Phase::Wind(i, _) = a.phase {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (slot, spool) in state.slots.iter().enumerate() {
+            let Some(spool) = spool else { continue };
+            if self.slots[slot]
+                .as_ref()
+                .is_some_and(|a| !matches!(a.phase, Phase::Waiting))
+            {
+                continue;
+            }
+            let next = state
+                .stacks
+                .iter()
+                .filter_map(|col| col.last().copied())
+                .filter(|&i| {
+                    !reserved.contains(&i)
+                        && level.stitches[i].color == spool.color
+                        && state.exposed(level, i)
+                })
+                .min();
+            if let Some(i) = next {
+                reserved.insert(i);
+                let [x, y] = bottom(level, i);
+                let (c, s) = layout(aspect);
+                let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
+                self.slots[slot] = Some(Animation {
+                    phase: Phase::Wind(
+                        i,
+                        Thread::new(
+                            thread_point(start, aspect),
+                            thread_point(self::slot(level, slot), aspect),
+                            12,
+                        ),
+                    ),
+                    target: slot,
+                    t: 0.,
+                    acc: 0.,
+                });
+            } else {
+                self.slots[slot] = None;
             }
         }
-        if let Some((i, target)) = state.pending(l) {
-            let (c, s) = layout(aspect);
-            let [x, y] = bottom(l, i);
-            let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
-            self.phase = Phase::Wind(
-                i,
-                Thread::new(
-                    thread_point(start, aspect),
-                    thread_point(slot(l, target), aspect),
-                    12,
-                ),
-            );
-            self.target = target;
-            self.t = 0.;
-            self.acc = 0.;
-            false
-        } else {
-            true
-        }
+        events
     }
 }
 /// Wall-clock pacing of consecutive animated frames, excluding idle intervals.
@@ -333,7 +431,7 @@ mod tests {
     use super::*;
     #[test]
     fn bottom_markers_distinguish_keys_and_blocked_stitches() {
-        let mut level = thread_core::builtin_level(0);
+        let mut level = thread_core::revision_one_level(0);
         level.obstacles.clear();
         for stitch in &mut level.stitches {
             stitch.requires.clear();
@@ -352,7 +450,7 @@ mod tests {
     }
     #[test]
     fn hints_follow_exposed_bottom_stitches_and_slot_capacity() {
-        let level = thread_core::builtin_level(0);
+        let level = thread_core::revision_one_level(0);
         let mut state = State::new(&level);
         let colors = winding_colors(&level, &state);
         assert!(colors.iter().any(|&v| v));
@@ -377,7 +475,7 @@ mod tests {
 
     #[test]
     fn rejection_feedback_expires_without_changing_rules() {
-        for reason in [Rejection::Locked, Rejection::Full, Rejection::Guided] {
+        for reason in [Rejection::Locked, Rejection::Full] {
             let mut f = Feedback::new(3, reason);
             assert_eq!(f.cell, 3);
             assert_eq!(f.reason, reason);
@@ -392,7 +490,6 @@ mod tests {
         assert_eq!(menu_page_hit(-0.76, -0.79), Some(-1));
         assert_eq!(menu_page_hit(0.76, -0.79), Some(1));
         assert_eq!(menu_page_hit(0., -0.79), None);
-        assert_eq!(TUTORIAL_TAPS, [0, 1, 8]);
         for i in 0..thread_core::LEVEL_COUNT {
             let [x, y] = menu_cell(i);
             assert_eq!(menu_hit(thread_core::LEVEL_COUNT, x, y), Some(i));
@@ -406,16 +503,13 @@ mod tests {
         for aspect in [360. / 640., 720. / 1440., 1080. / 2400.] {
             let ([_, y], [w, h]) = layout(aspect);
             assert!(w * 1.045 < 1.);
-            assert!(y + h * 1.045 < 0.858);
-            assert!(y - h * 1.045 > 0.024);
+            assert!(y + h * 1.045 < 0.88);
+            assert!(y - h * 1.045 > 0.0);
             assert!((w * aspect - h).abs() < 0.00001);
         }
-        let level = thread_core::builtin_level(0);
+        let level = thread_core::revision_one_level(0);
         let mut state = State::new(&level);
-        for i in TUTORIAL_TAPS
-            .into_iter()
-            .chain((0..level.rack.len()).filter(|i| !TUTORIAL_TAPS.contains(i)))
-        {
+        for i in 0..level.rack.len() {
             state.take(&level, i).unwrap();
         }
         assert!(state.won());
@@ -467,7 +561,7 @@ mod tests {
     #[test]
     fn every_rack_cell_fits_and_accepts_touch_near_its_edges() {
         for (n, (w, h)) in [(8, 8), (8, 9), (9, 9), (10, 10)].into_iter().enumerate() {
-            let l = thread_core::builtin_level(n);
+            let l = thread_core::revision_one_level(n);
             assert_eq!((l.columns, l.rack.len(), l.slots), (w, w * h, 5));
             let [dx, dy] = cell(&l);
             for (width, height) in [(360., 640.), (720., 1440.), (1080., 2400.)] {
@@ -489,27 +583,60 @@ mod tests {
         }
     }
     #[test]
-    fn replay_every_tap_and_frame() {
-        for n in 0..thread_core::LEVEL_COUNT {
-            let l = thread_core::builtin_level(n);
-            let mut s = State::new(&l);
-            assert_eq!(hit(&l, 0., 0.4), None);
-            for i in thread_core::solve(&l, 100000).unwrap() {
-                let [x, y] = rack(&l, i);
-                assert_eq!(hit(&l, x, y), Some(i));
-                let mut expected = s.clone();
-                expected.take(&l, i).unwrap();
-                let mut a = Animation::begin(&mut s, &l, i).unwrap();
-                assert!(matches!(a.phase,Phase::Flight(j) if j==i));
-                assert!((0..10000).any(|_| {
-                    if let Phase::Fall(x) = a.phase {
-                        assert!(!s.stacks[x].is_empty())
-                    }
-                    a.advance(&mut s, &l, 0.5, 1. / 60.)
-                }));
-                assert_eq!(expected, s);
+    fn concurrent_flights_wind_and_replay() {
+        let level = thread_core::revision_one_level(0);
+        let mut state = State::new(&level);
+        let mut animations = Animations::default();
+        let mut actions = Vec::new();
+        for cell in [0, 1, 8] {
+            let animation = Animation::begin(&mut state, &level, cell).unwrap();
+            assert!(matches!(animation.phase, Phase::Flight(i) if i == cell));
+            animations.insert(animation, level.slots);
+            actions.push(crate::progress::Action::Tap(cell));
+        }
+        assert_eq!(animations.slots.iter().flatten().count(), 3);
+        for _ in 0..10000 {
+            actions.extend(animations.tick(&mut state, &level, 0.5, 1. / 60.));
+            if animations.is_none() {
+                break;
             }
-            assert!(s.won());
+        }
+        assert!(animations.is_none());
+        let (replayed, history) = crate::progress::replay_actions(&level, &actions).unwrap();
+        assert_eq!(state, replayed);
+        assert_eq!(history.len(), 3);
+        assert!(actions
+            .iter()
+            .any(|a| matches!(a, crate::progress::Action::Wind(..))));
+        let mut progress = crate::progress::Progress {
+            moves: vec![0, 1, 8],
+            ..Default::default()
+        };
+        let (restored, _) = crate::progress::restore(&level, &mut progress);
+        let mut resumed = Animations::default();
+        resumed.resume(&restored);
+        assert!(resumed.is_none());
+    }
+
+    #[test]
+    fn certified_campaign_paths_win_with_client_scheduling() {
+        for index in 0..thread_core::LEVEL_COUNT {
+            let level = thread_core::builtin_level(index);
+            let mut state = State::new(&level);
+            let mut animations = Animations::default();
+            for cell in thread_core::solve(&level, 1000).unwrap() {
+                let animation = Animation::begin(&mut state, &level, cell).unwrap();
+                animations.insert(animation, level.slots);
+                for _ in 0..10000 {
+                    animations.tick(&mut state, &level, 0.5, 1.);
+                    if animations.is_none() {
+                        break;
+                    }
+                }
+                assert!(animations.is_none());
+            }
+            assert!(state.won(), "client scheduling failed for level {index}");
+            assert!(state.slots.iter().all(Option::is_none));
         }
     }
 }

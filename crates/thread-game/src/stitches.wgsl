@@ -56,8 +56,16 @@ struct Vertex {
     } else if in.kind < 4.5 {
         c = c*(0.6+0.52*sqrt(max(0.,1.-p.y*p.y)))+vec3(0.13*max(0.,1.-abs(p.y-0.25)*2.));
     } else if in.kind > 8.5 {
-        c += vec3(0.085*p.y);
-        if p.y < -0.2 { c = vec3(0.025,0.085,0.105)+vec3(0.025*(1.+p.y)); }
+        c *= 0.94 + 0.12*p.y + 0.012*sin(p.x*190.)*sin(p.y*160.);
+        // Small woven flower motifs along the outer edges.
+        let tile = vec2(abs(p.x)-0.91, fract((p.y+1.)*2.5)-0.5);
+        let q = tile * vec2(0.56, 1.);
+        let angle = atan2(q.y, q.x);
+        let petal = 0.038 + 0.013*cos(5.*angle);
+        let d = length(q);
+        let flower = 1. - smoothstep(petal-0.004, petal+0.004, d);
+        c = mix(c, c*0.76 + vec3(0.07,0.04,0.04), flower*0.65);
+        c = mix(c, vec3(0.85,0.69,0.43), 0.5*(1.-smoothstep(0.008,0.014,d)));
     } else if in.kind > 5.5 {
         let q = abs(p)-vec2(0.82,0.82);
         let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);

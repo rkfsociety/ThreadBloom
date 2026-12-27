@@ -1,6 +1,6 @@
 //! ThreadBloom GPU client. The rules remain in thread-core.
 use crate::{
-    play::{self, Animation},
+    play::{self, Animation, Animations},
     progress,
     renderer::{Gpu, Scene},
     touch::TapTracker,
@@ -16,16 +16,16 @@ struct Game {
     history: Vec<State>,
     gpu: Option<Gpu>,
     taps: TapTracker,
-    animation: Option<Animation>,
+    animation: Animations,
     russian: bool,
     progress: progress::Progress,
     directory: Option<PathBuf>,
     menu: bool,
     menu_page: usize,
-    tutorial: Option<usize>,
     custom: bool,
     feedback: Option<play::Feedback>,
     transition: f32,
+    save_elapsed: f32,
 }
 impl Game {
     fn new(directory: Option<PathBuf>) -> Self {
@@ -46,37 +46,26 @@ impl Game {
         let (state, history) = if custom {
             (State::new(&level), Vec::new())
         } else {
-            progress::replay(&level, &progress.moves).unwrap_or_else(|| {
-                // Discard incompatible moves after a level revision.
-                progress.moves.clear();
-                (State::new(&level), Vec::new())
-            })
+            progress::restore(&level, &mut progress)
         };
-        let tutorial = if !progress.tutorial_done
-            && !custom
-            && progress.current == 0
-            && progress.moves.len() < play::TUTORIAL_TAPS.len()
-        {
-            Some(progress.moves.len())
-        } else {
-            None
-        };
+        let mut animation = Animations::default();
+        animation.resume(&state);
         Self {
             level,
             state,
             history,
             gpu: None,
             taps: TapTracker::default(),
-            animation: None,
+            animation,
             russian: progress.russian,
             progress,
             directory,
             menu: false,
             menu_page: 0,
-            tutorial,
             custom,
             feedback: None,
             transition: 0.,
+            save_elapsed: 0.,
         }
     }
     fn receive_import(&mut self) {
@@ -87,20 +76,7 @@ impl Game {
         {
             self.level = level;
             self.custom = true;
-            self.tutorial = None;
             self.reset();
-        }
-    }
-    fn advance_tutorial(&mut self) {
-        if let Some(step) = self.tutorial {
-            if step < 2 {
-                self.tutorial = Some(step + 1);
-            } else {
-                self.tutorial = None;
-                self.progress.tutorial_done = true;
-                self.persist();
-            }
-            self.redraw();
         }
     }
     fn persist(&self) {
@@ -120,26 +96,24 @@ impl Game {
                 self.progress.current,
                 std::mem::take(&mut self.progress.moves),
             );
+            if let Some(actions) = self.progress.actions.take() {
+                self.progress
+                    .saved_actions
+                    .insert(self.progress.current, actions);
+            }
             self.progress.current = index;
             self.progress.moves = self.progress.saved_moves.remove(&index).unwrap_or_default();
+            self.progress.actions = self.progress.saved_actions.remove(&index);
         }
         self.feedback = None;
         self.transition = 0.65;
         self.level = self.progress.level(index);
         self.custom = false;
         self.menu = false;
-        let (state, history) =
-            progress::replay(&self.level, &self.progress.moves).unwrap_or_else(|| {
-                self.progress.moves.clear();
-                (State::new(&self.level), Vec::new())
-            });
+        let (state, history) = progress::restore(&self.level, &mut self.progress);
         self.state = state;
         self.history = history;
-        self.animation = None;
-        self.tutorial = (!self.progress.tutorial_done
-            && index == 0
-            && self.progress.moves.len() < play::TUTORIAL_TAPS.len())
-        .then_some(self.progress.moves.len());
+        self.animation.resume(&self.state);
         self.persist();
         self.redraw();
     }
@@ -149,12 +123,10 @@ impl Game {
         self.state = State::new(&self.level);
         self.history.clear();
         self.menu = false;
-        self.animation = None;
+        self.animation = Animations::default();
         if !self.custom {
             self.progress.moves.clear();
-            if !self.progress.tutorial_done && self.progress.current == 0 {
-                self.tutorial = Some(0);
-            }
+            self.progress.actions = Some(Vec::new());
             self.persist();
         }
         self.redraw();
@@ -164,11 +136,16 @@ impl Game {
             self.feedback = None;
             self.transition = 0.;
             self.state = state;
-            self.animation = None;
+            self.animation.resume(&self.state);
             if !self.custom {
                 self.progress.moves.pop();
-                if self.tutorial.is_some() {
-                    self.tutorial = Some(self.progress.moves.len());
+                if let Some(actions) = &mut self.progress.actions {
+                    if let Some(i) = actions
+                        .iter()
+                        .rposition(|a| matches!(a, progress::Action::Tap(_)))
+                    {
+                        actions.truncate(i);
+                    }
                 }
                 self.persist();
             }
@@ -243,9 +220,6 @@ impl Game {
             }
             return;
         }
-        if self.animation.is_some() {
-            return;
-        }
         if self.state.lost(&self.level) {
             if nx.abs() < 0.55 {
                 if (-0.63..-0.35).contains(&ny) {
@@ -257,12 +231,7 @@ impl Game {
             return;
         }
         if let Some(i) = play::hit(&self.level, nx, ny) {
-            let reason = if self
-                .tutorial
-                .is_some_and(|step| play::TUTORIAL_TAPS[step] != i)
-            {
-                Some(play::Rejection::Guided)
-            } else if !self.state.unlocked(&self.level, i) {
+            let reason = if !self.state.unlocked(&self.level, i) {
                 Some(play::Rejection::Locked)
             } else if self.state.slots.iter().all(Option::is_some) {
                 Some(play::Rejection::Full)
@@ -281,13 +250,19 @@ impl Game {
                 self.history.push(before);
                 if !self.custom {
                     self.progress.moves.push(i);
+                    self.progress
+                        .actions
+                        .get_or_insert_with(Vec::new)
+                        .push(progress::Action::Tap(i));
+                    self.persist();
                 }
-                self.animation = Some(animation);
+                self.animation.insert(animation, self.level.slots);
                 self.redraw();
             }
         }
     }
     fn tick(&mut self, dt: f32) {
+        self.save_elapsed += dt;
         self.transition = (self.transition - dt).max(0.);
         if let Some(feedback) = &mut self.feedback {
             if !feedback.advance(dt) {
@@ -296,14 +271,18 @@ impl Game {
         }
         let Some(gpu) = &self.gpu else { return };
         let aspect = gpu.config.width as f32 / gpu.config.height as f32;
-        let Some(animation) = &mut self.animation else {
+        if self.animation.is_none() {
             return;
-        };
-        if animation.advance(&mut self.state, &self.level, aspect, dt) {
-            self.animation = None;
-            if self.tutorial.is_some() {
-                self.advance_tutorial();
+        }
+        let events = self
+            .animation
+            .tick(&mut self.state, &self.level, aspect, dt);
+        if !self.custom {
+            if let Some(actions) = &mut self.progress.actions {
+                actions.extend(events.iter().copied());
             }
+        }
+        if self.animation.is_none() {
             if self.state.won() && !self.custom {
                 self.progress.complete();
                 self.persist();
@@ -311,6 +290,9 @@ impl Game {
             if !self.custom {
                 self.persist();
             }
+        } else if !self.custom && !events.is_empty() && self.save_elapsed >= 1. {
+            self.persist();
+            self.save_elapsed = 0.;
         }
     }
 }
@@ -380,21 +362,20 @@ impl App {
             gpu.render(Scene {
                 level: &self.game.level,
                 state: &self.game.state,
-                animation: self.game.animation.as_ref(),
+                animations: &self.game.animation.slots,
+                falls: &self.game.animation.falls,
                 russian: self.game.russian,
                 menu: self
                     .game
                     .menu
                     .then_some((&self.game.progress, self.game.menu_page)),
-                tutorial: self.game.tutorial,
                 feedback: self.game.feedback,
                 transition: self.game.transition,
                 celebration,
                 completion: (self.game.state.won()
                     && self.game.animation.is_none()
-                    && !self.game.menu
-                    && self.game.tutorial.is_none())
-                .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
+                    && !self.game.menu)
+                    .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
             });
         }
     }
@@ -523,6 +504,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 app.game.redraw();
             }
             PollEvent::Main(MainEvent::Pause) => {
+                app.game.persist();
                 active = false;
                 app.game.taps.clear();
                 app.last_frame = None;
@@ -570,45 +552,30 @@ mod tests {
             history: Vec::new(),
             gpu: None,
             taps: TapTracker::default(),
-            animation: None,
+            animation: Animations::default(),
             russian: false,
             progress: progress::load(&None),
             directory: None,
             menu: false,
             menu_page: 0,
-            tutorial: None,
             custom: false,
             feedback: None,
             transition: 0.,
+            save_elapsed: 0.,
         }
     }
 
     #[test]
-    fn tutorial_advances_after_a_settled_move() {
+    fn concurrent_taps_are_undoable() {
         let mut game = host_game();
-        game.tutorial = Some(0);
-        game.click([0., 0.]);
-        assert_eq!(game.tutorial, Some(0));
-        game.advance_tutorial();
-        assert_eq!(game.tutorial, Some(1));
-        game.advance_tutorial();
-        assert_eq!(game.tutorial, Some(2));
-        game.advance_tutorial();
-        assert!(game.tutorial.is_none() && game.progress.tutorial_done);
-    }
-
-    #[test]
-    fn guided_moves_are_legal_and_recoverable() {
-        let mut game = host_game();
-        for i in play::TUTORIAL_TAPS {
-            assert!(game.state.unlocked(&game.level, i));
-            game.state.take(&game.level, i).unwrap();
-            assert!(!game.state.lost(&game.level));
+        for cell in [0, 1, 8] {
+            let animation = Animation::begin(&mut game.state, &game.level, cell).unwrap();
+            game.history.push(State::new(&game.level));
+            game.animation.insert(animation, game.level.slots);
         }
-        for i in (0..game.level.rack.len()).filter(|i| !play::TUTORIAL_TAPS.contains(i)) {
-            game.state.take(&game.level, i).unwrap();
-        }
-        assert!(game.state.won());
+        assert!(game.animation.is_some());
+        game.undo();
+        assert!(game.animation.is_none());
     }
 
     #[test]

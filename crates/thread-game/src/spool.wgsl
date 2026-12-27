@@ -21,10 +21,15 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     return vec3(q.x*cos(b)+q.z*sin(b), q.y, -q.x*sin(b)+q.z*cos(b));
 }
 @vertex fn vertex(v: VertexIn) -> VertexOut {
-    let p = rotate(v.position);
+    let spin = fract(v.shape.x) * 6.2831853;
+    let cs = cos(spin);
+    let sn = sin(spin);
+    let local = vec3(v.position.x*cs-v.position.z*sn, v.position.y, v.position.x*sn+v.position.z*cs);
+    let normal = vec3(v.normal.x*cs-v.normal.z*sn, v.normal.y, v.normal.x*sn+v.normal.z*cs);
+    let p = rotate(local);
     var out: VertexOut;
     out.clip = vec4(v.center + p.xy * v.shape.yz, 0.5 + p.z*0.20, 1.);
-    out.normal = rotate(v.normal);
+    out.normal = rotate(normal);
     out.tint = v.tint;
     out.pattern = v.shape.x;
     out.fill = v.shape.w;
@@ -55,11 +60,6 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         let yarn = color * (1.05 + 0.19 * cos(strand))
             + vec3(0.24, 0.20, 0.15) * spec + color * rim * 0.12;
         color = mix(bare, yarn, coverage);
-        let pattern = floor(v.pattern);
-        let band = v.material.y * 5. + pattern * 0.5;
-        if abs(band - round(band)) < 0.16 && band > -0.5 && band < pattern + 0.5 {
-            color = mix(color, vec3(0.055), 0.58);
-        }
     }
     return vec4(color * light * v.tint.a, 1.);
 }
