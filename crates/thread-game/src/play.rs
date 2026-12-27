@@ -431,13 +431,15 @@ impl FramePacing {
         Some(result)
     }
     pub fn finish(&mut self) -> Option<(u32, f32, f32)> {
-        let result = (self.run_count > 0).then(|| {
-            (
+        let result = if self.run_count == 0 {
+            None
+        } else {
+            Some((
                 self.run_count,
                 self.run_total / self.run_count as f32,
                 self.run_worst,
-            )
-        });
+            ))
+        };
         *self = Self::default();
         result
     }
