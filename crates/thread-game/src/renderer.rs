@@ -679,3 +679,37 @@ fn rgb(c: u32) -> [f32; 4] {
     };
     [channel(c >> 16), channel(c >> 8), channel(c), 1.]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards the wgpu instance layout
+    /// `vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4]`:
+    /// f32x2 + two f32x4 must remain 40 bytes, 4-byte aligned.
+    #[test]
+    fn instance_stride_matches_wgpu_layout() {
+        assert_eq!(std::mem::size_of::<Instance>(), 40);
+        assert_eq!(std::mem::align_of::<Instance>(), 4);
+    }
+
+    #[test]
+    fn rgb_applies_gamma_and_opaque_alpha() {
+        assert_eq!(rgb(0x00_00_00), [0., 0., 0., 1.]);
+        assert_eq!(rgb(0xFF_FF_FF), [1., 1., 1., 1.]);
+        let v = 128. / 255.;
+        assert_eq!(rgb(0x80_80_80), [v * v, v * v, v * v, 1.]);
+    }
+
+    #[test]
+    fn glyphs_are_seven_five_bit_rows() {
+        // 'T' bitmap as declared in the glyph table.
+        let t = glyph('T');
+        assert_eq!(t[0], 31);
+        assert_eq!(t[1], 4);
+        assert_eq!(t[6], 4);
+        // Latin and Cyrillic look-alikes must render identically.
+        assert!(glyph('O') == glyph('О'));
+        assert!(glyph('E') == glyph('Е'));
+    }
+}

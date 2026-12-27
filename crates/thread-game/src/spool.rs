@@ -135,3 +135,17 @@ impl Spools {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards the wgpu vertex layout
+    /// `vertex_attr_array![3 => Float32x3, 4 => Float32x3, 5 => Float32x2]`:
+    /// three f32x3 plus one f32x2 must remain 32 bytes, 4-byte aligned.
+    #[test]
+    fn vertex_stride_matches_wgpu_layout() {
+        assert_eq!(std::mem::size_of::<Vertex>(), 32);
+        assert_eq!(std::mem::align_of::<Vertex>(), 4);
+    }
+}

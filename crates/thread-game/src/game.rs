@@ -331,3 +331,80 @@ pub fn run(android_app: android_activity::AndroidApp) {
     };
     event_loop.run_app(&mut app).expect("event loop");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Host-safe Game without a GPU: tutorial/reset/undo/select-level logic
+    /// must not require wgpu context.
+    fn host_game() -> Game {
+        let level = builtin_level(0);
+        let state = State::new(&level);
+        Game {
+            level,
+            state,
+            history: Vec::new(),
+            gpu: None,
+            taps: TapTracker::default(),
+            animation: None,
+            russian: false,
+            progress: progress::load(&None),
+            directory: None,
+            menu: false,
+            tutorial: None,
+            custom: false,
+        }
+    }
+
+    #[test]
+    fn tutorial_clicks_advance_without_gpu() {
+        let mut game = host_game();
+        game.tutorial = Some(0);
+        // Clicks during the tutorial only advance it; no GPU is needed.
+        game.click(PhysicalPosition::new(0., 0.));
+        assert_eq!(game.tutorial, Some(1));
+        game.click(PhysicalPosition::new(0., 0.));
+        assert_eq!(game.tutorial, Some(2));
+    }
+
+    #[test]
+    fn reset_clears_history_menu_and_animation() {
+        let mut game = host_game();
+        game.menu = true;
+        game.history.push(game.state.clone());
+        game.reset();
+        assert!(game.history.is_empty());
+        assert!(!game.menu);
+        assert!(game.animation.is_none());
+    }
+
+    #[test]
+    fn undo_pops_latest_state_and_stops_animation() {
+        let mut game = host_game();
+        let previous = game.state.clone();
+        game.history.push(previous.clone());
+        game.undo();
+        assert!(game.history.is_empty());
+        assert!(game.animation.is_none());
+        assert_eq!(game.state.won(), previous.won());
+    }
+
+    #[test]
+    fn undo_without_history_is_noop() {
+        let mut game = host_game();
+        game.undo();
+        assert!(game.history.is_empty());
+        assert!(!game.state.won());
+    }
+
+    #[test]
+    fn select_level_refuses_locked_index() {
+        let mut game = host_game();
+        let unlocked = game.progress.unlocked;
+        let before = game.progress.current;
+        // Selecting a locked level must be ignored entirely.
+        game.select_level(unlocked);
+        assert_eq!(game.progress.current, before);
+    }
+}

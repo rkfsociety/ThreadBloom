@@ -56,4 +56,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Add an Android launcher shortcut to open the system document picker. Host tests reject invalid, oversized and unsolvable imports.
 - [x] Enlarge toolbar labels and match the band count on spools and stitches.
 - [x] Test campaign completion, replay and legacy save defaults.
+- [x] Unit-test host-independent thread-game logic: tutorial, undo, reset and level selection, vertex/instance strides, gamma rgb and bitmap glyphs. fmt, workspace tests and clippy pass; aarch64-linux-android compiles and passes clippy.
+- [ ] Execute the new thread-game tests on a run where their Android cfg is active; they cannot run on the host.
 - Acceptance — imported invalid levels show a localized error and leave existing progress intact.
