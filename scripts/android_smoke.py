@@ -25,8 +25,28 @@ def capture():
     return raw[-w*h*4:]
 
 
+def wait_for_process(timeout=15):
+    # `am start -W` can return while the process is still dying or starting;
+    # a bare pidof right after start races that window. Poll until a PID
+    # shows up, dumping logcat for diagnosis if it never does.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            pid = adb("shell", "pidof", PACKAGE)
+        except subprocess.CalledProcessError:
+            pid = b""
+        if pid.strip():
+            return pid.strip()
+        time.sleep(1)
+    try:
+        print(adb("logcat", "-d", "-t", "200").decode("utf-8", "replace"), flush=True)
+    except Exception as exc:  # diagnostics must not mask the main failure
+        print(f"logcat dump failed: {exc}", flush=True)
+    raise RuntimeError(f"process {PACKAGE} did not appear within {timeout}s; logcat follows")
+
+
 def screen(name):
-    adb("shell", "pidof", PACKAGE)
+    wait_for_process()
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
     pixels = capture()
     w = 720

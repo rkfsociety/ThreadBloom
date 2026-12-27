@@ -1,0 +1,45 @@
+import subprocess
+import unittest
+from unittest import mock
+
+import android_smoke
+
+
+class SmokeWaitTests(unittest.TestCase):
+    def test_process_appears_after_retries(self):
+        responses = [b"", subprocess.CalledProcessError(1, "adb"), b"4321\n"]
+        with mock.patch.object(android_smoke, "adb", side_effect=responses), \
+                mock.patch.object(android_smoke.time, "sleep"):
+            self.assertEqual(android_smoke.wait_for_process(timeout=15), b"4321")
+
+    def test_timeout_dumps_logcat_and_raises(self):
+        seen = []
+
+        def fake_adb(*args):
+            seen.append(args)
+            return b"tail of log" if args[0] == "logcat" else b""
+
+        with mock.patch.object(android_smoke, "adb", side_effect=fake_adb), \
+                mock.patch.object(android_smoke.time, "monotonic",
+                                  side_effect=[0.0, 99.0]), \
+                mock.patch.object(android_smoke.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "did not appear within 15s"):
+                android_smoke.wait_for_process()
+        self.assertIn(("logcat", "-d", "-t", "200"), seen)
+
+    def test_logcat_failure_does_not_mask_error(self):
+        def fake_adb(*args):
+            if args[0] == "logcat":
+                raise subprocess.CalledProcessError(1, "adb")
+            return b""
+
+        with mock.patch.object(android_smoke, "adb", side_effect=fake_adb), \
+                mock.patch.object(android_smoke.time, "monotonic",
+                                  side_effect=[0.0, 99.0]), \
+                mock.patch.object(android_smoke.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "did not appear within 15s"):
+                android_smoke.wait_for_process()
+
+
+if __name__ == "__main__":
+    unittest.main()
