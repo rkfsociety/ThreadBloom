@@ -52,6 +52,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Add an Android emulator release gate for tutorial, blocked taps, win, loss, undo and resume. Inspect android-screens in the run for runtime evidence.
 - [x] Harden draft-release recovery in the release script: deterministic asset replacement, one repair pass on digest mismatch, refusal to modify published releases; five mocked gh CLI recovery tests added.
 - [x] Publish hardening: bounded digest polling in publish_release.py (a missing digest means GitHub is still computing it and never triggers a repair pass; mismatch alone does) with two mocked digest tests, and a tolerant CI previous-APK step that warns and skips the upgrade test instead of hard-failing. Locally verified: scripts python tests 15/15, cargo fmt/test/clippy green; the next GitHub Actions run outcome remains open.
+- [x] Release pipeline hardening: publish_release.py normalizes digests (case/prefix-insensitive) with a ~3-minute backoff poll and raw-digest logging, gh release create uses --notes only (no conflicting --generate-notes), cleanup no longer deletes draft/prerelease releases; test_publish.py 13/13 plus test_release 2/2 and test_smoke 3/3 green, cargo fmt/test/clippy clean on host. The next GitHub Actions run result remains open.
 
 ## 6. Next game iteration
 

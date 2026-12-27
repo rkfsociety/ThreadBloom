@@ -87,12 +87,16 @@ class FakeGitHub:
         self.releases = {}  # tag -> {"draft": bool, "assets": [asset dicts]}
         self.tags = {"v1.1.0", "v1.2.0"}
         self.stale_upload = False
+        self.digest_override = None  # test hook: force a digest case/format variant
         self._next_id = 0
 
     def _add_asset(self, tag, path):
         self._next_id += 1
         digest = STALE_DIGEST if self.stale_upload else \
             "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        if self.digest_override is not None:
+            # Test hook: force a specific digest spelling/case on the asset.
+            digest = self.digest_override
         self.releases[tag]["assets"].append(
             {"id": self._next_id, "name": Path(path).name, "state": "uploaded", "digest": digest})
 
@@ -105,7 +109,9 @@ class FakeGitHub:
             for rel in self.releases.values():
                 rel["assets"] = [a for a in rel["assets"] if a["id"] != asset_id]
         elif args[:2] == ("gh", "api") and "--paginate" in args:
-            output = json.dumps([[{"tag_name": tag, "draft": r["draft"], "assets": r["assets"]}
+            output = json.dumps([[{"tag_name": tag, "draft": r["draft"],
+                                   "prerelease": r.get("prerelease", False),
+                                   "assets": r["assets"]}
                                   for tag, r in self.releases.items()]])
         elif args[:2] == ("gh", "api") and args[2].endswith("/commits/main"):
             output = self.HEAD_SHA + "\n"
@@ -117,14 +123,21 @@ class FakeGitHub:
                 output = json.dumps({"isDraft": rel["draft"], "assets": rel["assets"]})
         elif args[:3] == ("gh", "release", "create"):
             tag = args[3]
-            files = args[args.index("--generate-notes") + 1:]
-            self.releases[tag] = {"draft": True, "assets": []}
+            if "--generate-notes" in args and "--notes" in args:
+                raise AssertionError(
+                    "--generate-notes must never be combined with --notes")
+            # publish_release.py passes ..., "--notes", <note>, *files: the
+            # files start two positions after the flag (the note occupies one).
+            notes_at = args.index("--notes")
+            files = args[notes_at + 2:]
+            self.releases[tag] = {"draft": True, "prerelease": False, "assets": []}
             for f in files:
                 self._add_asset(tag, f)
         elif args[:3] == ("gh", "release", "upload"):
             rest = args[4:]
             files = tuple(rest[:-1]) if rest and rest[-1] == "--clobber" else tuple(rest)
-            rel = self.releases.setdefault(args[3], {"draft": True, "assets": []})
+            rel = self.releases.setdefault(args[3],
+                                           {"draft": True, "prerelease": False, "assets": []})
             names = {Path(f).name for f in files}
             rel["assets"] = [a for a in rel["assets"] if a["name"] not in names]
             for f in files:
@@ -214,8 +227,11 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
                 return result
 
         self.gh = MaturingProxy()
-        with patch.object(publish_release, "DIGEST_POLL_INTERVAL", 0):
+        with patch.object(publish_release, "DIGEST_POLL_BACKOFF", (0,) * 6):
             self.run_main()  # must not raise: bounded retry absorbs the late digest
+        # The digest only surfaces on the third paginate snapshot or later, so a
+        # single-shot verification could not have passed.
+        self.assertGreaterEqual(observations["count"], 3)
         rel = gh.releases["v1.2.0"]
         self.assertFalse(rel["draft"])
         self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
@@ -247,14 +263,14 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
                 return result
 
         self.gh = NeverMaturingProxy()
-        with patch.object(publish_release, "DIGEST_POLL_ATTEMPTS", 3), \
-                patch.object(publish_release, "DIGEST_POLL_INTERVAL", 0):
-            with self.assertRaisesRegex(RuntimeError, "digest unavailable"):
+        budget = (0, 0)
+        with patch.object(publish_release, "DIGEST_POLL_BACKOFF", budget):
+            with self.assertRaises(publish_release.DigestUnavailable):
                 self.run_main()
-        # Each verify() does one initial snapshot plus DIGEST_POLL_ATTEMPTS retries;
-        # main() runs verify twice (second failure propagates), and digest=None
-        # never triggers a repair re-upload.
-        self.assertEqual(snapshots["count"], 2 * (3 + 1))
+        # DigestUnavailable skips the repair pass entirely: main() runs verify()
+        # exactly once, which takes one initial snapshot plus len(DIGEST_POLL_BACKOFF)
+        # polls, and never re-uploads the asset.
+        self.assertEqual(snapshots["count"], 1 + len(budget))
         self.assertEqual(deletes_of(gh.calls), [])
         creates = [c for c in gh.calls if c[:3] == ("gh", "release", "create")]
         self.assertEqual(len(creates), 1)
@@ -281,6 +297,51 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "already published"):
             self.run_main()
         self.assertEqual(deletes_of(self.gh.calls), [])
+
+    def test_normalize_digest_matches_across_case_and_prefix(self):
+        hex_lower = hashlib.sha256(APK_BYTES).hexdigest()
+        hex_upper = hex_lower.upper()
+        # Same hex digest, different case and algo prefix spelling: equivalent.
+        self.assertEqual(
+            publish_release.normalize_digest("SHA256:" + hex_upper),
+            publish_release.normalize_digest("sha256:" + hex_lower))
+        self.assertEqual(publish_release.normalize_digest(hex_upper),
+                         publish_release.normalize_digest("sha256:" + hex_lower))
+        # Different hex content stays distinct after normalization.
+        self.assertNotEqual(publish_release.normalize_digest("sha256:deadbeef"),
+                            publish_release.normalize_digest("sha256:cafebabe"))
+        # Missing digest is preserved as None for the polling path.
+        self.assertIsNone(publish_release.normalize_digest(None))
+
+    def test_release_create_uses_notes_only(self):
+        self.run_main()
+        # Auto-generated notes must never be requested alongside our hand-written note.
+        self.assertFalse(any("--generate-notes" in c for c in self.gh.calls))
+        creates = [c for c in self.gh.calls if c[:3] == ("gh", "release", "create")]
+        self.assertEqual(len(creates), 1)
+        create = creates[0]
+        self.assertIn("--notes", create)
+        # ..., "--notes", <note>, *files: the note text follows the flag directly.
+        note = create[create.index("--notes") + 1]
+        self.assertIn("v1.2.0", note)
+        self.assertIn("SHA-256:", note)
+
+    def test_cleanup_keeps_draft_and_prerelease(self):
+        # Seed the mock repo: one ordinary old release plus a draft and a
+        # pre-release that cleanup must leave untouched.
+        self.gh.releases["v1.1.0"] = {"draft": False, "prerelease": False, "assets": [
+            {"id": 31, "name": "ThreadBloom-1.1.0.apk", "state": "uploaded",
+             "digest": STALE_DIGEST}]}
+        self.gh.releases["v0.0.1"] = {"draft": True, "prerelease": False, "assets": [
+            {"id": 32, "name": "wip.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
+        self.gh.releases["v0.0.2"] = {"draft": False, "prerelease": True, "assets": [
+            {"id": 33, "name": "beta.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
+        self.run_main()
+        self.assertIn("v0.0.1", self.gh.releases)
+        self.assertIn("v0.0.2", self.gh.releases)
+        self.assertNotIn("v1.1.0", self.gh.releases)
+        releases_deleted = [c for c in self.gh.calls if c[:3] == ("gh", "release", "delete")]
+        self.assertEqual(releases_deleted, [("gh", "release", "delete", "v1.1.0", "--yes")])
 
 
 if __name__ == "__main__":

@@ -10,11 +10,24 @@ from pathlib import Path
 from release_version import parse_tag
 
 # GitHub computes release-asset digests asynchronously right after upload, so a
-# fresh asset can legitimately report digest=None. Poll a missing digest within
-# these bounds instead of failing instantly; tests may patch both module
-# attributes (an interval of 0 disables the pause entirely).
-DIGEST_POLL_ATTEMPTS = 10
-DIGEST_POLL_INTERVAL = 3.0
+# fresh asset can legitimately report digest=None. Retry a missing digest on
+# this backoff schedule (~2.8 minutes total) instead of failing instantly;
+# tests may patch the schedule (zero waits disable the pause entirely).
+DIGEST_POLL_BACKOFF = (3, 3, 5, 5, 10, 10, 15, 15, 20, 20, 30, 30)
+
+
+class DigestUnavailable(RuntimeError):
+    """The remote digest never appeared within the backoff budget."""
+
+
+def normalize_digest(value):
+    """Drop an optional 'algo:' prefix and lowercase the hex for comparison."""
+    if value is None:
+        return None
+    text = str(value)
+    if ":" in text:
+        text = text.split(":", 1)[1]
+    return text.lower()
 
 
 def run(*args, check=True):
@@ -54,21 +67,22 @@ def main():
     mode = os.environ.get("SIGNING_MODE")
     if mode != "production":
         raise ValueError("Unknown signing mode")
-    note = "Signed with the configured release key."
     digest = "sha256:" + hashlib.sha256(apk.read_bytes()).hexdigest()
+    note = (f"ThreadBloom {tag}: signed production Android APK ({name}).\n"
+            f"SHA-256: {digest}")
 
     def ensure_assets():
         """Deterministically make the draft hold exactly the freshly built APK set."""
         existing = run("gh", "release", "view", tag, "--json", "isDraft,assets", check=False)
         if existing.returncode != 0:
             run("gh", "release", "create", tag, "--target", sha, "--draft", "--title",
-                f"ThreadBloom {tag}", "--notes", note, "--generate-notes", *files)
+                f"ThreadBloom {tag}", "--notes", note, *files)
             return
         info = json.loads(existing.stdout)
         assets = info.get("assets", [])
         sole = len(assets) == 1 and assets[0]["name"] == name
         remote = assets[0].get("digest") if sole else None
-        if sole and (remote == digest or remote is None):
+        if sole and (normalize_digest(remote) == normalize_digest(digest) or remote is None):
             # A previous run already left exactly the verified APK; stay idempotent.
             # A missing digest means GitHub is still computing it; verify() polls
             # that to completion instead of treating it as a repair trigger.
@@ -98,26 +112,33 @@ def main():
             return data
 
         data = snapshot()
+        local = digest
         remote = data["assets"][0].get("digest")
-        polls = DIGEST_POLL_ATTEMPTS
-        while remote is None and polls > 0:
+        for wait in DIGEST_POLL_BACKOFF:
+            if remote is not None:
+                break
             # Async digest computation: bounded retry, not an instant refusal.
-            polls -= 1
-            if DIGEST_POLL_INTERVAL > 0:
-                time.sleep(DIGEST_POLL_INTERVAL)
+            if wait > 0:
+                time.sleep(wait)
             data = snapshot()
             remote = data["assets"][0].get("digest")
         if remote is None:
+            print(f"Digest unavailable for {tag}: local {local!r}, remote {remote!r}")
+            raise DigestUnavailable(
+                f"Uploaded APK digest unavailable for {tag} after {len(DIGEST_POLL_BACKOFF)} polls")
+        if normalize_digest(remote) != normalize_digest(local):
+            print(f"Digest mismatch for {tag}: local {local!r}, remote {remote!r}")
             raise RuntimeError(
-                f"Uploaded APK digest unavailable for {tag} after {DIGEST_POLL_ATTEMPTS} polls")
-        if remote != digest:
-            raise RuntimeError(
-                f"Uploaded APK digest mismatch for {tag}: local {digest}, remote {remote}")
+                f"Uploaded APK digest mismatch for {tag}: local {local}, remote {remote}")
         return data
 
     ensure_assets()
     try:
         data = verify()
+    except DigestUnavailable:
+        # Digest latency is transient GitHub state, not a content problem:
+        # never trigger the repair rebuild for it.
+        raise
     except RuntimeError as exc:
         # One deterministic repair pass rebuilding the asset set from the local APK.
         print(f"Repairing draft {tag}: {exc}")
@@ -132,7 +153,10 @@ def main():
         return
     # Only clean up after the new release is public and its APKs are present.
     pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
-    releases = [item["tag_name"] for page in pages for item in page]
+    # Cleanup may only touch fully published stable releases: drafts and
+    # prereleases are deliberately preserved.
+    releases = [item["tag_name"] for page in pages for item in page
+                if not item.get("draft") and not item.get("prerelease")]
     for old in older_tags(releases, tag):
         run("gh", "release", "delete", old, "--yes")
     refs = run("git", "ls-remote", "--tags", "--refs", "origin").stdout.splitlines()
