@@ -139,24 +139,3 @@ jobs:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
           SIGNING_MODE: ${{ needs.android.outputs.signing }}
         run: python3 scripts/publish_release.py
-
-  unpublish-pages:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-    steps:
-      - name: Remove the obsolete GitHub Pages site
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if gh api "repos/$GH_REPO/pages" --silent 2>pages-error; then
-            gh api --method DELETE "repos/$GH_REPO/pages" --silent
-          elif grep -q 'HTTP 404' pages-error; then
-            echo "Pages is already disabled."
-          else
-            cat pages-error >&2
-            exit 1
-          fi
