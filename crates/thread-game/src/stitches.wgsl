@@ -4,6 +4,7 @@ struct Instance {
     @location(2) shape: vec4<f32>,
 };
 struct Vertex {
+    @location(3) @interpolate(flat) pattern: f32,
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -27,6 +28,7 @@ struct Vertex {
     out.uv = uv;
     out.color = input.color;
     out.kind = input.shape.x;
+    out.pattern = input.shape.w;
     return out;
 }
 @fragment fn fragment(in: Vertex) -> @location(0) vec4<f32> {
@@ -42,6 +44,10 @@ struct Vertex {
         if d > 0.36 { discard; }
         let light = 0.65 + 0.35 * sqrt(max(0., 1. - d / 0.36));
         c *= light + 0.10 * sin(q.x * 42. + q.y * 16.);
+        let band = q.x * 3.8 + in.pattern * 0.5;
+        if abs(band - round(band)) < 0.16 && band > -0.5 && band < in.pattern + 0.5 {
+            c = mix(c, vec3(0.055), 0.76);
+        }
     } else if in.kind < 3.5 {
         c *= 0.75 + 0.15 * cos((p.x + p.y) * 25.);
     } else if in.kind < 4.5 {

@@ -78,9 +78,49 @@ impl Animation {
         }
     }
 }
+/// Count only consecutive animated frames, never idle or suspended time.
+#[derive(Default)]
+pub struct Quality {
+    pub reduced: bool,
+    streak: u8,
+}
+impl Quality {
+    pub fn sample(&mut self, dt: f32) {
+        let switch = if self.reduced { dt < 0.020 } else { dt > 0.028 };
+        if switch {
+            self.streak += 1;
+            if self.streak >= if self.reduced { 60 } else { 12 } {
+                self.reduced = !self.reduced;
+                self.streak = 0;
+            }
+        } else {
+            self.streak = 0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detail_ignores_spikes_and_recovers_after_sustained_fast_frames() {
+        let mut q = Quality::default();
+        for _ in 0..30 {
+            q.sample(0.04);
+            q.sample(0.017);
+        }
+        assert!(!q.reduced);
+        for _ in 0..12 {
+            q.sample(0.033);
+        }
+        assert!(q.reduced);
+        for _ in 0..59 {
+            q.sample(0.017);
+        }
+        assert!(q.reduced);
+        q.sample(0.017);
+        assert!(!q.reduced);
+    }
     #[test]
     fn replay_every_tap_and_frame() {
         for n in 0..thread_core::LEVEL_COUNT {

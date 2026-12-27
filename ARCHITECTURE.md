@@ -19,9 +19,11 @@ The manifest locks the game to portrait. NativeActivity forwards lifecycle and t
 
 Game state owns undo history, tutorial, level selection, completion and progress. Availability is recalculated when rules change, then reused while drawing. Progress is stored in the app's internal data directory. The renderer owns the surface, device, pipelines and reusable instance buffer. Suspension releases the surface and resumption recreates it.
 
+The launcher shortcut opens a Java activity using the Android document picker. A worker transfers the selected descriptor to Rust, which closes it after a bounded read. Only a validated, solver-confirmed level reaches the running game on focus or resume. It stays in memory and leaves the campaign save intact.
+
 ## Mobile rendering
 
-wgpu selects a low-power Vulkan or GLES adapter compatible with the Android surface. WGSL draws the board, stitches, thread segments and interface using instancing. A separate depth-tested pipeline draws original lathed spool meshes. Spool geometry is shared across instances. Android native libraries are linked with 16 KiB page alignment. The interface displays spool fill and uses localized RU/EN labels.
+wgpu selects a low-power Vulkan or GLES adapter compatible with the Android surface. WGSL draws the board, stitches, thread segments and interface using instancing. A separate depth-tested pipeline draws original lathed spool meshes. Spool geometry is shared across instances. Sustained slow animation frames select the smaller of two prebuilt meshes. A longer recovery window prevents rapid toggling. The adaptive launcher icon is original vector artwork in the Android resources. Android native libraries are linked with 16 KiB page alignment. The interface displays spool fill and uses localized RU/EN labels.
 
 Rendering is requested on input, resize, recovery and during thread animation. Idle scenes do not continuously redraw. Device loss and outdated surfaces trigger reconfiguration or recreation. Physical-device profiling is still required to establish frame time, thermal behavior and battery use.
 

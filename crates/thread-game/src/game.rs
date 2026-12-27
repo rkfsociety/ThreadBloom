@@ -76,6 +76,18 @@ impl Game {
             custom,
         }
     }
+    fn receive_import(&mut self) {
+        if let Some(level) = crate::import::PENDING
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+        {
+            self.level = level;
+            self.custom = true;
+            self.tutorial = None;
+            self.reset();
+        }
+    }
     fn advance_tutorial(&mut self) {
         if let Some(step) = self.tutorial {
             if step < 2 {
@@ -168,10 +180,8 @@ impl Game {
         if self.state.won() {
             if self.animation.is_none() && nx.abs() < 0.55 {
                 if (-0.20..0.12).contains(&ny) {
-                    if self.custom {
-                        self.reset();
-                    } else if self.progress.current + 1 < LEVEL_COUNT {
-                        self.select_level(self.progress.current + 1);
+                    if let Some(next) = self.progress.next_level().filter(|_| !self.custom) {
+                        self.select_level(next);
                     } else {
                         self.menu = true;
                         self.redraw();
@@ -215,10 +225,7 @@ impl Game {
             self.animation = None;
             self.refresh_availability();
             if self.state.won() && !self.custom {
-                self.progress.unlocked = self
-                    .progress
-                    .unlocked
-                    .max((self.progress.current + 2).min(LEVEL_COUNT));
+                self.progress.complete();
                 self.persist();
             }
         } else if animation.t < old_t {
@@ -233,6 +240,7 @@ struct App {
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.game.receive_import();
         if self.game.gpu.is_some() {
             return;
         }
@@ -248,6 +256,7 @@ impl ApplicationHandler for App {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
+            WindowEvent::Focused(true) => self.game.receive_import(),
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(s) => {
                 if let Some(gpu) = &mut self.game.gpu {
@@ -288,6 +297,7 @@ impl ApplicationHandler for App {
                     }
                 }
                 let now = std::time::Instant::now();
+                let continuous = self.last_frame.is_some();
                 let dt = self
                     .last_frame
                     .replace(now)
@@ -297,6 +307,9 @@ impl ApplicationHandler for App {
                     self.last_frame = None;
                 }
                 if let Some(gpu) = &mut self.game.gpu {
+                    if continuous {
+                        gpu.quality.sample(dt);
+                    }
                     let animation = self.game.animation.as_ref();
                     gpu.render(Scene {
                         level: &self.game.level,
@@ -310,9 +323,7 @@ impl ApplicationHandler for App {
                             && self.game.animation.is_none()
                             && !self.game.menu
                             && self.game.tutorial.is_none())
-                        .then_some(
-                            !self.game.custom && self.game.progress.current + 1 < LEVEL_COUNT,
-                        ),
+                        .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
                     });
                     if animation.is_some() {
                         gpu.window.request_redraw();

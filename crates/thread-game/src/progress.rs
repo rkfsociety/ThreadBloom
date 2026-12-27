@@ -10,6 +10,15 @@ pub struct Progress {
     pub russian: bool,
     pub tutorial_done: bool,
 }
+impl Progress {
+    pub fn complete(&mut self) {
+        self.unlocked = self.unlocked.max((self.current + 2).min(LEVEL_COUNT));
+    }
+    pub fn next_level(&self) -> Option<usize> {
+        let next = self.current + 1;
+        (next < self.unlocked && next < LEVEL_COUNT).then_some(next)
+    }
+}
 impl Default for Progress {
     fn default() -> Self {
         Self {
@@ -47,6 +56,24 @@ pub fn save(directory: &Option<PathBuf>, progress: &Progress) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completion_unlocks_one_level_and_finishes_at_menu() {
+        let mut p = Progress::default();
+        for i in 0..LEVEL_COUNT {
+            assert_eq!(p.current, i);
+            assert_eq!(p.next_level(), None);
+            p.complete();
+            p.complete();
+            if i + 1 < LEVEL_COUNT {
+                p.current = p.next_level().unwrap();
+            }
+        }
+        assert_eq!(p.next_level(), None);
+        assert_eq!(p.unlocked, LEVEL_COUNT);
+        p.current = 0;
+        p.complete();
+        assert_eq!(p.unlocked, LEVEL_COUNT);
+    }
     #[test]
     fn progress_round_trip_and_old_save() {
         let nonce = std::time::SystemTime::now()

@@ -2,6 +2,8 @@
 #[cfg(target_os = "android")]
 mod game;
 #[cfg(any(target_os = "android", test))]
+mod import;
+#[cfg(any(target_os = "android", test))]
 mod play;
 #[cfg(any(target_os = "android", test))]
 mod progress;

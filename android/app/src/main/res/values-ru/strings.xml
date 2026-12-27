@@ -1,0 +1,4 @@
+<resources>
+    <string name="import_level">Импорт уровня</string>
+    <string name="import_error">Не удалось открыть или решить уровень.</string>
+</resources>

@@ -1,0 +1,7 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="import" android:shortcutShortLabel="@string/import_level">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.rkfsociety.threadbloom"
+            android:targetClass="io.github.rkfsociety.threadbloom.ImportActivity" />
+    </shortcut>
+</shortcuts>

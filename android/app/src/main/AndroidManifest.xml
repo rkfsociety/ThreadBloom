@@ -1,14 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.vulkan.level" android:required="false" android:version="1" />
-    <application android:label="ThreadBloom" android:hasCode="false" android:theme="@android:style/Theme.Material.NoActionBar">
+    <application android:label="ThreadBloom" android:icon="@mipmap/launcher" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="android.app.NativeActivity" android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode"
             android:screenOrientation="portrait">
             <meta-data android:name="android.app.lib_name" android:value="thread_game" />
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ImportActivity" android:exported="true"
+            android:screenOrientation="portrait" />
     </application>
 </manifest>

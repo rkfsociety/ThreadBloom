@@ -28,7 +28,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Low-power adapter preference, cached rule availability and on-demand redraw.
 - [x] Surface reconfiguration and device-loss recovery.
 - [ ] Measure frame pacing, memory and thermal behavior on low- and midrange devices.
-- [ ] Add adaptive rendering quality based on measured frame times.
+- [x] Switch between 24- and 12-sided meshes with frame-time hysteresis. Thresholds still need physical-device tuning.
 - Acceptance — document sustained frame times and memory on named devices and verify recovery after backgrounding.
 
 ## 4. Content production
@@ -52,7 +52,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 ## 6. Next game iteration
 
-- [ ] Add an Android document picker for user-imported validated levels.
-- [ ] Improve accessibility with larger controls and non-color cues.
-- [ ] Add automated tests for completion navigation and save migration.
+- [x] Add an Android launcher shortcut to open the system document picker. Host tests reject invalid, oversized and unsolvable imports.
+- [x] Enlarge toolbar labels and match the band count on spools and stitches.
+- [x] Test campaign completion, replay and legacy save defaults.
 - Acceptance — imported invalid levels show a localized error and leave existing progress intact.

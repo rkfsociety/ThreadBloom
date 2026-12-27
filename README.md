@@ -8,6 +8,12 @@ Download [ThreadBloom.apk from the latest release](https://github.com/rkfsociety
 
 Main releases require the persistent signing key. Android may require uninstalling an earlier development build before installing a new one. Uninstalling removes local progress.
 
+## Custom pictures
+
+Long-press the launcher icon and choose **Import level** on an Android launcher with app shortcuts. Select a JSON file in the system picker. The game reads only that document and plays it for this session. Open Levels to return to the campaign. Imports never unlock campaign levels.
+
+Imports must fit 128 KiB, 256 stitches, six colors, 16 gates and 16 prerequisites per stitch or gate. The solver must find a path within 4,096 expanded states. Check with `thread-tools analyze FILE 4096`. Matching bands on the spools and stitches distinguish colors.
+
 ## Develop
 
 Install Rust, JDK 17, Gradle 8.9, Android SDK 35 and NDK 27.2.12479018. Set ANDROID_HOME and ANDROID_NDK_HOME.

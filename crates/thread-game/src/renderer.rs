@@ -36,6 +36,7 @@ pub(crate) struct Gpu {
     pipeline: wgpu::RenderPipeline,
     instances: wgpu::Buffer,
     capacity: usize,
+    pub(crate) quality: play::Quality,
     spools: spool::Spools,
     pub(crate) lost: Arc<AtomicBool>,
 }
@@ -111,6 +112,7 @@ impl Gpu {
             pipeline,
             instances,
             capacity,
+            quality: play::Quality::default(),
             spools,
             lost,
         }
@@ -211,7 +213,7 @@ impl Gpu {
             instances.push(Instance {
                 position: self.point(stitch.position),
                 color,
-                shape: [1., radius, radius * aspect, 0.],
+                shape: [1., radius, radius * aspect, stitch.color as f32],
             });
         }
         let lost = animation.is_none() && state.lost(level);
@@ -243,7 +245,7 @@ impl Gpu {
             spool_instances.push(Instance {
                 position,
                 color,
-                shape: [2., scale / aspect, scale, 0.65],
+                shape: [id as f32, scale / aspect, scale, 0.65],
             });
         }
         let sy = 0.11_f32.min(0.85 * aspect / level.slots as f32);
@@ -275,7 +277,12 @@ impl Gpu {
             spool_instances.push(Instance {
                 position,
                 color,
-                shape: [2., h / aspect, h, fill / level.spool_capacity as f32],
+                shape: [
+                    spool.color as f32,
+                    h / aspect,
+                    h,
+                    fill / level.spool_capacity as f32,
+                ],
             });
         }
         if modal {
@@ -303,7 +310,7 @@ impl Gpu {
                 }
             }
         }
-        let pixel = 0.012_f32.min(aspect * 0.0057);
+        let pixel = 0.012_f32.min(aspect * 0.0065);
         if let Some(progress) = menu {
             instances.push(Instance {
                 position: [0., 0.05],
@@ -421,12 +428,12 @@ impl Gpu {
         } else {
             ("RESET", "UNDO", "LANG")
         };
-        self.text(&mut instances, reset, [-0.93, 0.94], pixel, aspect);
-        self.text(&mut instances, undo, [-0.48, 0.94], pixel, aspect);
+        self.text(&mut instances, reset, [-0.96, 0.94], pixel, aspect);
+        self.text(&mut instances, undo, [-0.50, 0.94], pixel, aspect);
         self.text(
             &mut instances,
             if russian { "УРОВНИ" } else { "LEVELS" },
-            [0.04, 0.94],
+            [0.025, 0.94],
             pixel,
             aspect,
         );
@@ -502,7 +509,12 @@ impl Gpu {
             pass.set_pipeline(&self.spools.pipeline);
             pass.set_vertex_buffer(0, self.spools.mesh.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            pass.draw(0..self.spools.count, spool_start..instances.len() as u32);
+            let range = if self.quality.reduced {
+                &self.spools.reduced
+            } else {
+                &self.spools.detailed
+            };
+            pass.draw(range.clone(), spool_start..instances.len() as u32);
         }
         self.queue.submit(Some(encoder.finish()));
         frame.present();

@@ -21,10 +21,10 @@ Main builds use the latest stable version tag. Conventional feat commits increme
 
 ## Development levels
 
-For a debug installation, validate the level with thread-tools, then copy it into internal storage and restart the app.
+For a session-only import use the launcher shortcut and system picker. For a debug installation, validate the level with thread-tools, then copy it into internal storage and restart the app.
 
 ```sh
-adb shell "run-as io.github.rkfsociety.threadbloom sh -c 'cat > custom-level.json'" < level.json
+adb shell "run-as io.github.rkfsociety.threadbloom sh -c 'cat > files/custom-level.json'" < level.json
 ```
 
 Remove custom-level.json with run-as to return to bundled levels.

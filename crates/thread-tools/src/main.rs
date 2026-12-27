@@ -119,13 +119,21 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
             stitches[i].requires.push(required);
         }
     }
-    // Each color is independent. A column carries at most four spools,
-    // with its final partial spool selected only after all full ones.
+    // Each color has independent dependencies and needs at most four spools.
     let mut counts = vec![0u32; palette.len()];
     for stitch in &stitches {
         counts[stitch.color as usize] += 1;
     }
     let spool_capacity = counts.iter().max().unwrap().div_ceil(4).max(2);
+    // Give the first exposed stitch the remainder. All subsequent stitches
+    // have unit length, so winding cannot strand a partial spool.
+    for (i, &n) in counts.iter().enumerate() {
+        let first = stitches
+            .iter_mut()
+            .find(|s| s.color as usize == i && s.requires.is_empty())
+            .ok_or("missing color boundary")?;
+        first.length += n.next_multiple_of(spool_capacity) - n;
+    }
     let mut rack = Vec::new();
     for row in 0..4 {
         for (i, &n) in counts.iter().enumerate() {
@@ -230,6 +238,14 @@ mod tests {
         let flat = generate(path.to_str().unwrap(), 8, 2, 1).unwrap();
         assert!(flat.stitches.iter().all(|s| s.requires.is_empty()));
         assert!(level.stitches.iter().any(|s| !s.requires.is_empty()));
+        image.put_pixel(0, 0, image::Rgb([32, 240, 32]));
+        image.save(&path).unwrap();
+        let uneven = generate(path.to_str().unwrap(), 8, 3, 3).unwrap();
+        let mut state = thread_core::State::new(&uneven);
+        for i in solve(&uneven, 1000).unwrap() {
+            state.take(&uneven, i).unwrap();
+        }
+        assert!(state.won() && state.slots.iter().all(Option::is_none));
         fs::remove_file(path).unwrap();
         level.validate().unwrap();
         assert_eq!(solve(&level, 1000).unwrap().len(), 8);

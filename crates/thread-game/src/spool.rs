@@ -12,7 +12,8 @@ struct Vertex {
 pub struct Spools {
     pub pipeline: wgpu::RenderPipeline,
     pub mesh: wgpu::Buffer,
-    pub count: u32,
+    pub detailed: std::ops::Range<u32>,
+    pub reduced: std::ops::Range<u32>,
     pub depth: wgpu::TextureView,
 }
 
@@ -50,31 +51,35 @@ impl Spools {
             (0., 0.68),
         ];
         let mut vertices = Vec::new();
-        const SIDES: usize = 24;
-        for (i, pair) in profile.windows(2).enumerate() {
-            let (r0, y0) = pair[0];
-            let (r1, y1) = pair[1];
-            let dr = r1 - r0;
-            let dy = y1 - y0;
-            let norm = (dr * dr + dy * dy).sqrt();
-            for j in 0..SIDES {
-                let make = |r: f32, y: f32, k: usize| {
-                    let angle = k as f32 * std::f32::consts::TAU / SIDES as f32;
-                    let (sin, cos) = angle.sin_cos();
-                    Vertex {
-                        position: [r * cos, y, r * sin],
-                        normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
-                        material: [if i == 3 { 1. } else { 0. }, y],
-                    }
-                };
-                let a = make(r0, y0, j);
-                let b = make(r1, y1, j);
-                let c = make(r1, y1, j + 1);
-                let d = make(r0, y0, j + 1);
-                vertices.extend_from_slice(&[a, b, c, a, c, d]);
+        let mut mesh_range = |sides: usize| {
+            let start = vertices.len() as u32;
+            for (i, pair) in profile.windows(2).enumerate() {
+                let (r0, y0) = pair[0];
+                let (r1, y1) = pair[1];
+                let dr = r1 - r0;
+                let dy = y1 - y0;
+                let norm = (dr * dr + dy * dy).sqrt();
+                for j in 0..sides {
+                    let make = |r: f32, y: f32, k: usize| {
+                        let angle = k as f32 * std::f32::consts::TAU / sides as f32;
+                        let (sin, cos) = angle.sin_cos();
+                        Vertex {
+                            position: [r * cos, y, r * sin],
+                            normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
+                            material: [if i == 3 { 1. } else { 0. }, y],
+                        }
+                    };
+                    let a = make(r0, y0, j);
+                    let b = make(r1, y1, j);
+                    let c = make(r1, y1, j + 1);
+                    let d = make(r0, y0, j + 1);
+                    vertices.extend_from_slice(&[a, b, c, a, c, d]);
+                }
             }
-        }
-        let count = vertices.len() as u32;
+            start..vertices.len() as u32
+        };
+        let detailed = mesh_range(24);
+        let reduced = mesh_range(12);
         let mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Lathed spool"),
             contents: bytemuck::cast_slice(&vertices),
@@ -115,7 +120,8 @@ impl Spools {
         Self {
             pipeline,
             mesh,
-            count,
+            detailed,
+            reduced,
             depth: Self::depth(device, config.width, config.height),
         }
     }
