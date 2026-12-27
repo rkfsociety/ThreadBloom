@@ -253,47 +253,58 @@ impl Gpu {
             .iter()
             .filter(|o| !state.obstacle_open(level, o))
             .collect();
-        for (x, col) in state.stacks.iter().enumerate() {
-            let fall = match animation {
-                Some(Animation {
-                    phase: Phase::Fall(j),
-                    t,
-                    ..
-                }) if *j == x => 1. - t * t,
-                _ => 0.,
-            };
-            for (height, &i) in col.iter().rev().enumerate() {
-                let stitch = &level.stitches[i];
-                let pos = self.point([
-                    (x as f32 + 0.5) * level.cell_size,
-                    1. - (height as f32 + 0.5 + fall) * level.cell_size,
-                ]);
-                let mut color = rgb(level.palette[stitch.color as usize]);
-                let locked = gates.iter().any(|o| o.covers(stitch.position));
-                if locked {
-                    for c in &mut color[..3] {
-                        *c *= 0.42;
-                    }
-                }
-                let r = match animation {
+        if completion.is_some() && state.won() {
+            // The result shows the original artwork after all threads are wound.
+            for stitch in &level.stitches {
+                instances.push(Instance {
+                    position: self.point(stitch.position),
+                    color: rgb(level.palette[stitch.color as usize]),
+                    shape: [1., radius, radius * aspect, stitch.color as f32],
+                });
+            }
+        } else {
+            for (x, col) in state.stacks.iter().enumerate() {
+                let fall = match animation {
                     Some(Animation {
-                        phase: Phase::Wind(j, _),
+                        phase: Phase::Fall(j),
                         t,
                         ..
-                    }) if *j == i => radius * (1. - t * t),
-                    _ => radius,
+                    }) if *j == x => 1. - t * t,
+                    _ => 0.,
                 };
-                instances.push(Instance {
-                    position: pos,
-                    color,
-                    shape: [1., r, r * aspect, stitch.color as f32],
-                });
-                if locked {
+                for (height, &i) in col.iter().rev().enumerate() {
+                    let stitch = &level.stitches[i];
+                    let pos = self.point([
+                        (x as f32 + 0.5) * level.cell_size,
+                        1. - (height as f32 + 0.5 + fall) * level.cell_size,
+                    ]);
+                    let mut color = rgb(level.palette[stitch.color as usize]);
+                    let locked = gates.iter().any(|o| o.covers(stitch.position));
+                    if locked {
+                        for c in &mut color[..3] {
+                            *c *= 0.42;
+                        }
+                    }
+                    let r = match animation {
+                        Some(Animation {
+                            phase: Phase::Wind(j, _),
+                            t,
+                            ..
+                        }) if *j == i => radius * (1. - t * t),
+                        _ => radius,
+                    };
                     instances.push(Instance {
                         position: pos,
-                        color: [0.53, 0.59, 1., 0.75],
-                        shape: [3., r, r * aspect * 0.18, 0.],
+                        color,
+                        shape: [1., r, r * aspect, stitch.color as f32],
                     });
+                    if locked {
+                        instances.push(Instance {
+                            position: pos,
+                            color: [0.53, 0.59, 1., 0.75],
+                            shape: [3., r, r * aspect * 0.18, 0.],
+                        });
+                    }
                 }
             }
         }

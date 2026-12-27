@@ -102,7 +102,7 @@ def screen(name):
 def check(name, modal):
     pixels = screen(name)
     # Result controls occupy the lower panel, leaving the embroidery visible.
-    ys = range(960, 1000, 4) if modal else range(368, 560, 4)
+    ys = range(828, 848, 4) if modal else range(368, 560, 4)
     samples = [pixels[i:i+3] for y in ys for x in range(150, 570, 4)
                for i in [4*(y*720+x)]]
     flat = max(samples.count(c) for c in set(samples)) / len(samples)
@@ -110,6 +110,20 @@ def check(name, modal):
     if (flat > 0.85) != modal:
         raise RuntimeError(f"Unexpected board or dialog at {name}")
     return samples
+
+
+def check_finished_art():
+    pixels = capture()
+    colorful = 0
+    total = 0
+    for y in range(200, 600, 4):
+        for x in range(150, 570, 4):
+            i = (y * 720 + x) * 4
+            rgb = pixels[i:i+3]
+            colorful += max(rgb) - min(rgb) > 45
+            total += 1
+    if colorful < total * 0.10:
+        raise RuntimeError("Finished embroidery is missing from the result screen")
 
 
 def unchanged_board_and_slots(before, after):
@@ -226,6 +240,7 @@ def main():
         raise RuntimeError("Picture or slots changed after a rejected tap")
     play_bloom()
     check("won", True)
+    check_finished_art()
     tap(360, 1073)
     check("leaf", False)
     # All five spools wait on the golden key at the left of the bottom row.
