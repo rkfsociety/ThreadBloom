@@ -317,10 +317,13 @@ impl App {
             .is_some_and(|gpu| gpu.lost.load(Ordering::Acquire))
         {
             if let Some(old) = self.game.gpu.take() {
-                let window = old.window.clone();
-                let wake = old.wake.clone();
-                drop(old);
-                self.game.gpu = Some(pollster::block_on(Gpu::new(window, wake)));
+                if let Some(window) = old.window.clone() {
+                    let wake = old.wake.clone();
+                    drop(old);
+                    self.game.gpu = Some(pollster::block_on(Gpu::new(window, wake)));
+                } else {
+                    self.game.gpu = Some(old);
+                }
             }
         }
         let now = std::time::Instant::now();
@@ -464,13 +467,23 @@ pub fn run(android_app: android_activity::AndroidApp) {
         android_app.poll_events(timeout, |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if let Some(window) = android_app.native_window() {
-                    app.game.gpu = Some(pollster::block_on(Gpu::new(window, wake.clone())));
+                    let attached = app
+                        .game
+                        .gpu
+                        .as_mut()
+                        .is_some_and(|gpu| gpu.attach(window.clone()));
+                    if !attached {
+                        drop(app.game.gpu.take());
+                        app.game.gpu = Some(pollster::block_on(Gpu::new(window, wake.clone())));
+                    }
                     active = true;
                     app.frame();
                 }
             }
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
-                app.game.gpu = None;
+                if let Some(gpu) = &mut app.game.gpu {
+                    gpu.detach();
+                }
                 app.game.taps.clear();
                 app.last_frame = None;
                 active = false;
@@ -483,7 +496,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 }
             }
             PollEvent::Main(MainEvent::RedrawNeeded { .. }) => {
-                if app.game.gpu.is_some() {
+                if active && app.game.gpu.is_some() {
                     app.frame();
                 }
             }

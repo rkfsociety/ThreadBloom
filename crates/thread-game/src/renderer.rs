@@ -48,10 +48,12 @@ pub(crate) struct Scene<'a> {
     pub(crate) celebration: Option<f32>,
 }
 pub(crate) struct Gpu {
-    pub(crate) window: NativeWindow,
+    pub(crate) window: Option<NativeWindow>,
     pub(crate) dirty: Arc<AtomicBool>,
     pub(crate) wake: AndroidAppWaker,
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub(crate) config: wgpu::SurfaceConfiguration,
@@ -140,10 +142,12 @@ impl Gpu {
         let capacity = 1024;
         let instances = Self::instance_buffer(&device, capacity);
         Self {
-            window,
+            window: Some(window),
             dirty,
             wake,
-            surface,
+            surface: Some(surface),
+            instance,
+            adapter,
             device,
             queue,
             config,
@@ -169,13 +173,46 @@ impl Gpu {
             mapped_at_creation: false,
         })
     }
+    /// Release the Android window before TerminateWindow returns. Keep device
+    /// resources across Activity recreation to avoid repeated driver startup.
+    pub(crate) fn detach(&mut self) {
+        self.surface = None;
+        self.window = None;
+    }
+
+    pub(crate) fn attach(&mut self, window: NativeWindow) -> bool {
+        let Ok(surface) = self.instance.create_surface(AndroidWindow(window.clone())) else {
+            return false;
+        };
+        let caps = surface.get_capabilities(&self.adapter);
+        if !caps.formats.contains(&self.config.format) {
+            return false;
+        }
+        let width = window.width().max(1) as u32;
+        let height = window.height().max(1) as u32;
+        let Some(mut config) = surface.get_default_config(&self.adapter, width, height) else {
+            return false;
+        };
+        config.format = self.config.format;
+        surface.configure(&self.device, &config);
+        if width != self.config.width || height != self.config.height {
+            self.spools.depth = spool::Spools::depth(&self.device, width, height);
+        }
+        self.config = config;
+        self.window = Some(window);
+        self.surface = Some(surface);
+        self.request_redraw();
+        true
+    }
+
     pub(crate) fn resize(&mut self, w: u32, h: u32) {
-        if w == 0 || h == 0 {
+        if w == 0 || h == 0 || (w == self.config.width && h == self.config.height) {
             return;
         }
+        let Some(surface) = &self.surface else { return };
         self.config.width = w;
         self.config.height = h;
-        self.surface.configure(&self.device, &self.config);
+        surface.configure(&self.device, &self.config);
         self.spools.depth = spool::Spools::depth(&self.device, w, h);
     }
     pub(crate) fn layout(&self) -> ([f32; 2], [f32; 2]) {
@@ -887,11 +924,15 @@ impl Gpu {
         }
         let spool_start = instances.len() as u32;
         instances.append(&mut self.spool_scratch);
-        let frame = match self.surface.get_current_texture() {
+        let Some(surface) = &self.surface else {
+            std::mem::swap(&mut instances, &mut self.frame_instances);
+            return;
+        };
+        let frame = match surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 std::mem::swap(&mut instances, &mut self.frame_instances);
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 self.request_redraw();
                 return;
             }
