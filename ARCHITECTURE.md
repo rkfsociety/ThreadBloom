@@ -21,4 +21,4 @@ A reusable instance buffer contains board, stitch, obstacle, thread segment, int
 
 ## Content
 
-The generator resizes an input image, quantizes its palette and creates configurable layer dependencies along each column. The solver reports solved, unsolvable or budget exceeded. It assigns one slot per color. Designers can edit JSON using the CLI or browser editor, then validate and solve. Larger searches can exceed the solver budget. Built-in levels are compiled into the Android library.
+The generator resizes an input image, quantizes its palette and floods connected color regions inward from their boundaries to create configurable layers. The solver reports solved, unsolvable or budget exceeded. It assigns one slot per color. Designers can edit JSON using the CLI or browser editor, then validate and solve. Larger searches can exceed the solver budget. Built-in levels are compiled into the Android library.

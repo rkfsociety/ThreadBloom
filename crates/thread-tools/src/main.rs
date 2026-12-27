@@ -58,13 +58,7 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
             .unwrap()
             .0;
         let id = y * size + x;
-        let layer = y * layers / size;
-        let requires = if layer > 0 {
-            let previous_row = ((layer - 1) * size).div_ceil(layers);
-            vec![previous_row * size + x]
-        } else {
-            vec![]
-        };
+        let requires = vec![];
         stitches.push(Stitch {
             id,
             position: [
@@ -75,6 +69,55 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
             length: 1,
             requires,
         });
+    }
+    // Flood inward from color boundaries. Each stitch depends on an earlier
+    // wave in the same connected color region.
+    let side = size as usize;
+    let neighbors = |i: usize| {
+        let (x, y) = (i % side, i / side);
+        [
+            if x > 0 { Some(i - 1) } else { None },
+            if x + 1 < side { Some(i + 1) } else { None },
+            if y > 0 { Some(i - side) } else { None },
+            if y + 1 < side { Some(i + side) } else { None },
+        ]
+        .into_iter()
+        .flatten()
+    };
+    let mut distance = vec![usize::MAX; stitches.len()];
+    let mut parent = vec![None; stitches.len()];
+    let mut queue = std::collections::VecDeque::new();
+    for i in 0..stitches.len() {
+        let (x, y) = (i % side, i / side);
+        if x == 0
+            || y == 0
+            || x + 1 == side
+            || y + 1 == side
+            || neighbors(i).any(|j| stitches[j].color != stitches[i].color)
+        {
+            distance[i] = 0;
+            queue.push_back(i);
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        for j in neighbors(i) {
+            if stitches[j].color == stitches[i].color && distance[j] == usize::MAX {
+                distance[j] = distance[i] + 1;
+                parent[j] = Some(i);
+                queue.push_back(j);
+            }
+        }
+    }
+    for i in 0..stitches.len() {
+        let wave = distance[i].min(layers as usize - 1);
+        if wave > 0 {
+            let mut j = i;
+            while distance[j] > wave - 1 {
+                j = parent[j].ok_or("invalid region boundary")?;
+            }
+            let required = stitches[j].id;
+            stitches[i].requires.push(required);
+        }
     }
     // A slot per color guarantees that color allocation cannot deadlock.
     Ok(Level {
@@ -154,21 +197,21 @@ mod tests {
     #[test]
     fn generated_image_validates_and_solves() {
         let path = env::temp_dir().join(format!("threadbloom-test-{}.png", process::id()));
-        let mut image = image::RgbImage::new(4, 4);
+        let mut image = image::RgbImage::new(8, 8);
         for (x, _, pixel) in image.enumerate_pixels_mut() {
-            *pixel = if x < 2 {
+            *pixel = if x < 4 {
                 image::Rgb([240, 32, 32])
             } else {
                 image::Rgb([32, 32, 240])
             };
         }
         image.save(&path).unwrap();
-        let level = generate(path.to_str().unwrap(), 4, 6, 4).unwrap();
-        let flat = generate(path.to_str().unwrap(), 4, 2, 1).unwrap();
+        let level = generate(path.to_str().unwrap(), 8, 6, 8).unwrap();
+        let flat = generate(path.to_str().unwrap(), 8, 2, 1).unwrap();
         assert!(flat.stitches.iter().all(|s| s.requires.is_empty()));
         assert!(level.stitches.iter().any(|s| !s.requires.is_empty()));
         fs::remove_file(path).unwrap();
         level.validate().unwrap();
-        assert_eq!(solve(&level, 1000).unwrap().len(), 16);
+        assert_eq!(solve(&level, 1000).unwrap().len(), 64);
     }
 }
