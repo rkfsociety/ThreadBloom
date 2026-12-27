@@ -356,7 +356,8 @@ impl App {
         }
         if let Some(gpu) = &mut self.game.gpu {
             gpu.dirty.store(false, Ordering::Release);
-            if continuous {
+            // Brief UI feedback must not change the mesh detail of every spool.
+            if continuous && (self.game.animation.is_some() || celebration.is_some()) {
                 gpu.quality.sample(dt);
             }
             gpu.render(Scene {

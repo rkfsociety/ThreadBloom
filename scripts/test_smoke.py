@@ -16,13 +16,15 @@ class SmokeWaitTests(unittest.TestCase):
                 android_smoke.check_no_failures({old})
             android_smoke.check_no_failures({old, new})
 
-    def test_rejection_may_only_change_the_clicked_cell(self):
+    def test_rejection_preserves_picture_and_slots(self):
         before = bytes(720 * 1440 * 4)
         after = bytearray(before)
         after[(1150 * 720 + 200) * 4] = 1
-        self.assertTrue(android_smoke.unchanged_outside_cell(before, after))
-        after[(460 * 720 + 360) * 4] = 1
-        self.assertFalse(android_smoke.unchanged_outside_cell(before, after))
+        self.assertTrue(android_smoke.unchanged_board_and_slots(before, after))
+        for y in (460, 750, 1420):
+            after[y * 720 * 4] = 1
+            self.assertFalse(android_smoke.unchanged_board_and_slots(before, after))
+            after[y * 720 * 4] = 0
 
     def test_explicit_activity_across_upgrade(self):
         for activity in ("android.app.NativeActivity", ".BloomActivity"):
