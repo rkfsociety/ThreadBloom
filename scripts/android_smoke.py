@@ -299,12 +299,16 @@ def tap_and_settle(x, y, timeout=30):
 
 
 def play_bloom():
-    # The introductory rack has a certified row-major path. Wait for the
-    # actual rendered surface to settle after each tap, excluding system bars.
+    # Use the winning path produced by the engine's solver in this exact CI run.
+    # Row-major extraction is no longer guaranteed under spatial winding.
     level = json.loads(Path("assets/levels/bloom.json").read_text(encoding="utf-8"))
+    order = json.loads(Path("bloom-solution.json").read_text(encoding="utf-8"))
     queues = level.get("queues", [])
-    order = [i for depth in range(10) for i in range(len(level["rack"]))
-             if depth < 1 + (len(queues[i]) if i < len(queues) else 0)]
+    expected = [1 + (len(queues[i]) if i < len(queues) else 0)
+                for i in range(len(level["rack"]))]
+    if (any(type(i) is not int or not 0 <= i < len(expected) for i in order)
+            or [order.count(i) for i in range(len(expected))] != expected):
+        raise RuntimeError("Invalid solver path for the introductory rack")
     for move, i in enumerate(order):
         x = round(14.4 + (i % 8 + 0.5) * 86.4)
         y = round(856.8 + (i // 8 + 0.5) * 68.22)
