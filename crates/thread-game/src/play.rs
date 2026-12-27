@@ -42,7 +42,7 @@ pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
 }
 
 /// Two-column level picker. Rendering and input share these bounds.
-pub const MENU_PAGE_SIZE: usize = 8;
+pub const MENU_PAGE_SIZE: usize = 6;
 pub fn menu_page_hit(x: f32, y: f32) -> Option<i32> {
     if (y + 0.79).abs() < 0.075 {
         if (x + 0.76).abs() < 0.18 {
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn picker_and_picture_fit_portrait_surfaces() {
-        assert_eq!(MENU_PAGE_SIZE, 8);
+        assert_eq!(MENU_PAGE_SIZE, 6);
         assert_eq!(menu_page_hit(-0.76, -0.79), Some(-1));
         assert_eq!(menu_page_hit(0.76, -0.79), Some(1));
         assert_eq!(menu_page_hit(0., -0.79), None);
