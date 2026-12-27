@@ -15,8 +15,18 @@ pub struct Progress {
     /// Unfinished or completed runs in other campaign levels.
     pub saved_moves: BTreeMap<usize, Vec<usize>>,
     pub completed: BTreeSet<usize>,
+    /// Existing runs keep their original level layouts across content revisions.
+    pub legacy_levels: BTreeSet<usize>,
+    pub layout_revision: u32,
 }
 impl Progress {
+    pub fn level(&self, index: usize) -> Level {
+        if self.legacy_levels.contains(&index) {
+            thread_core::legacy_builtin_level(index)
+        } else {
+            thread_core::builtin_level(index)
+        }
+    }
     pub fn complete(&mut self) {
         self.completed.insert(self.current);
         self.unlocked = self.unlocked.max((self.current + 2).min(LEVEL_COUNT));
@@ -36,6 +46,8 @@ impl Default for Progress {
             moves: Vec::new(),
             saved_moves: BTreeMap::new(),
             completed: BTreeSet::new(),
+            legacy_levels: BTreeSet::new(),
+            layout_revision: 1,
         }
     }
 }
@@ -54,6 +66,10 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
     let json = directory
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p.join("progress.json")).ok());
+    let old_layout = json
+        .as_ref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .is_some_and(|v| v.get("layout_revision").is_none());
     let legacy = json
         .as_ref()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
@@ -61,6 +77,18 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
     let mut progress: Progress = json
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    if old_layout {
+        if !progress.moves.is_empty() {
+            progress.legacy_levels.insert(progress.current);
+        }
+        progress.legacy_levels.extend(
+            progress
+                .saved_moves
+                .iter()
+                .filter_map(|(&index, moves)| (!moves.is_empty()).then_some(index)),
+        );
+        progress.layout_revision = 1;
+    }
     progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
     progress.current = progress.current.min(progress.unlocked - 1);
     if legacy {
@@ -126,6 +154,8 @@ mod tests {
                 moves: vec![0, 1],
                 saved_moves: BTreeMap::new(),
                 completed: BTreeSet::new(),
+                legacy_levels: BTreeSet::new(),
+                layout_revision: 1,
             },
         );
         let saved = load(&path);
@@ -141,6 +171,36 @@ mod tests {
         assert_eq!(load(&path).unlocked, 1);
         std::fs::remove_file(dir.join("progress.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn old_runs_keep_their_original_layout_after_upgrade() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("threadbloom-legacy-{nonce}"));
+        std::fs::create_dir(&dir).unwrap();
+        let legacy = thread_core::legacy_builtin_level(4);
+        let path = thread_core::solve(&legacy, 100_000).unwrap();
+        let other = thread_core::legacy_builtin_level(9);
+        let other_path = thread_core::solve(&other, 100_000).unwrap();
+        let json = serde_json::json!({"current":4,"unlocked":10,"moves":&path[..20],
+            "saved_moves":{"9":&other_path[..20]}});
+        std::fs::write(dir.join("progress.json"), json.to_string()).unwrap();
+        let location = Some(dir.clone());
+        let progress = load(&location);
+        assert_eq!(progress.legacy_levels, BTreeSet::from([4, 9]));
+        assert!(replay(&progress.level(4), &progress.moves).is_some());
+        assert!(replay(&progress.level(9), &progress.saved_moves[&9]).is_some());
+        assert_eq!(progress.level(4).rack, legacy.rack);
+        assert_ne!(thread_core::builtin_level(4).rack, legacy.rack);
+        save(&location, &progress);
+        let reloaded = load(&location);
+        assert_eq!(reloaded.legacy_levels, progress.legacy_levels);
+        assert!(replay(&reloaded.level(4), &reloaded.moves).is_some());
+        assert_eq!(reloaded.level(5).rack, thread_core::builtin_level(5).rack);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -6,7 +6,9 @@ use crate::{
     touch::TapTracker,
 };
 use std::{path::PathBuf, sync::atomic::Ordering};
-use thread_core::{builtin_level, Level, State, LEVEL_COUNT};
+#[cfg(test)]
+use thread_core::builtin_level;
+use thread_core::{Level, State, LEVEL_COUNT};
 
 struct Game {
     level: Level,
@@ -28,7 +30,7 @@ struct Game {
 impl Game {
     fn new(directory: Option<PathBuf>) -> Self {
         let mut progress = progress::load(&directory);
-        let mut level = builtin_level(progress.current);
+        let mut level = progress.level(progress.current);
         let mut custom = false;
         if let Some(candidate) = directory
             .as_ref()
@@ -123,7 +125,7 @@ impl Game {
         }
         self.feedback = None;
         self.transition = 0.65;
-        self.level = builtin_level(index);
+        self.level = self.progress.level(index);
         self.custom = false;
         self.menu = false;
         let (state, history) =

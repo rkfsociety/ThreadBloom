@@ -4,7 +4,9 @@ use thread_core::solve;
 use thread_core::{
     analyze_alternatives, analyze_path, solve_detailed, Level, SearchStatus, Stitch,
 };
+mod difficulty;
 mod original;
+mod rack;
 
 fn read_level(path: &str) -> Result<Level, String> {
     let l: Level = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
@@ -89,7 +91,7 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
         .flatten()
         .map(|s| s.color)
         .collect();
-    let level = Level {
+    let mut level = Level {
         name: "Image level".into(),
         slots: 5,
         columns: size as usize,
@@ -99,9 +101,11 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
         stitches,
         obstacles: vec![],
     };
-    solve_detailed(&level, 100_000)?
-        .path
-        .ok_or("could not certify rack")?;
+    rack::construct(&mut level, 0x9843a17, 2.5, |candidate, metrics| {
+        metrics.waiting_steps > 0
+            && (metrics.immediate_dead_ends > 0 || metrics.pressure_steps > 0)
+            && rack::diverse(candidate)
+    })?;
     Ok(level)
 }
 fn run(args: &[String]) -> Result<(), String> {
@@ -111,11 +115,15 @@ fn run(args: &[String]) -> Result<(), String> {
             if !(1..=1000).contains(&count) {
                 return Err("stress count must be 1..1000".into());
             }
-            let designs = ["moonrise", "mushroom", "sailfish", "orchid"];
+            let designs = ["harbor", "lantern", "koi", "garden", "moonrise", "mushroom", "sailfish", "orchid"];
             for seed in 1..=count {
-                let level = original::generate_with_seed(designs[(seed as usize - 1) % designs.len()], seed)?;
+                let level = original::generate_with_seed(designs[(seed as usize - 1) % designs.len()], seed).map_err(|error| format!("seed {seed}: {error}"))?;
                 level.validate()?;
                 let path = solve_detailed(&level, 100_000)?.path.ok_or("uncertified generated level")?;
+                let metrics = analyze_path(&level, &path)?;
+                if metrics.waiting_steps == 0 || metrics.immediate_dead_ends == 0 || !rack::diverse(&level) {
+                    return Err(format!("quality filter failed for seed {seed}"));
+                }
                 let mut state = thread_core::State::new(&level);
                 for index in path {
                     state.take(&level, index)?;
@@ -128,6 +136,9 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         [cmd, design, output] if cmd == "original" => {
             save(output, &original::generate(design)?)?;
+        }
+        [cmd, design, output, seed] if cmd == "original" => {
+            save(output, &original::generate_with_seed(design, number(seed)?)?)?;
         }
         [cmd, file] if cmd == "validate" => { read_level(file)?; println!("Valid"); }
         [cmd, file] if cmd == "solve" => {
@@ -145,10 +156,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 SearchStatus::BudgetExceeded => "budget_exceeded",
             };
             let metrics = report.path.as_ref().map(|path| analyze_path(&level, path)).transpose()?;
-            let metrics = metrics.map(|m| serde_json::json!({"decisions":m.decisions,"legal_moves":m.legal_moves,"immediate_dead_ends":m.immediate_dead_ends,"pressure_steps":m.pressure_steps,"waiting_steps":m.waiting_steps}));
+            let metrics = metrics.map(|m| serde_json::json!({"decisions":m.decisions,"legal_moves":m.legal_moves,"forced_decisions":m.forced_decisions,"immediate_dead_ends":m.immediate_dead_ends,"pressure_steps":m.pressure_steps,"waiting_steps":m.waiting_steps}));
             let alternatives = report.path.as_ref().map(|path| analyze_alternatives(&level, path, budget)).transpose()?;
-            let alternatives = alternatives.map(|m| serde_json::json!({"winning":m.winning,"dead_ends":m.dead_ends,"unexplored":m.unexplored,"expanded":m.expanded}));
-            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":report.path,"path_metrics":metrics,"alternatives":alternatives}));
+            let assessment = report.path.as_ref().map(|path| difficulty::assess(&level, path, alternatives.as_ref())).transpose()?;
+            let alternatives = alternatives.map(|m| serde_json::json!({"winning":m.winning,"dead_ends":m.dead_ends,"unexplored":m.unexplored,"risky_decisions":m.risky_decisions,"forced_planning_decisions":m.forced_planning_decisions,"unresolved_decisions":m.unresolved_decisions,"expanded":m.expanded}));
+            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":report.path,"path_metrics":metrics,"alternatives":alternatives,"difficulty":assessment}));
         }
         [cmd, input, output, size] if cmd == "generate" => {
             let size = number(size)?;
@@ -182,7 +194,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             save(output, &l)?;
         }
-        _ => return Err("usage: thread-tools validate FILE | solve FILE | original harbor|lantern|koi|garden OUTPUT | generate IMAGE OUTPUT SIZE [COLORS LAYERS] | analyze FILE BUDGET | edit INPUT OUTPUT OP ...".into()),
+        _ => return Err("usage: thread-tools validate FILE | solve FILE | original DESIGN OUTPUT [SEED] | generate IMAGE OUTPUT SIZE [COLORS LAYERS] | analyze FILE BUDGET | edit INPUT OUTPUT OP ...".into()),
     }
     Ok(())
 }
@@ -209,12 +221,14 @@ mod tests {
         }
         image.save(&path).unwrap();
         let level = generate(path.to_str().unwrap(), 8, 6, 8).unwrap();
-        let flat = generate(path.to_str().unwrap(), 8, 2, 1).unwrap();
-        assert!(flat.stitches.iter().all(|s| s.requires.is_empty()));
+        // With no dependencies, both colors are always exposed; reject this
+        // intentionally trivial image instead of certifying it as a puzzle.
+        assert!(generate(path.to_str().unwrap(), 8, 2, 1).is_err());
         assert!(level.stitches.iter().any(|s| !s.requires.is_empty()));
         image.put_pixel(0, 0, image::Rgb([32, 240, 32]));
         image.save(&path).unwrap();
-        let uneven = generate(path.to_str().unwrap(), 8, 3, 3).unwrap();
+        assert!(generate(path.to_str().unwrap(), 8, 3, 3).is_err());
+        let uneven = generate(path.to_str().unwrap(), 8, 3, 8).unwrap();
         let mut state = thread_core::State::new(&uneven);
         for i in solve(&uneven, 1000).unwrap() {
             state.take(&uneven, i).unwrap();

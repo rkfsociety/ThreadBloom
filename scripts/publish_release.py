@@ -1,4 +1,4 @@
-"""Publish verified Android artifacts, then retain only the newest stable release."""
+"""Publish a verified Android artifact while preserving existing releases."""
 import hashlib
 import json
 import os
@@ -17,8 +17,8 @@ from release_version import parse_tag
 DIGEST_POLL_BACKOFF = (3, 3, 5, 5, 10, 10, 15, 15, 20, 20, 30, 30)
 
 # A freshly uploaded asset may briefly report state != 'uploaded'. Re-read the
-# release state on this schedule (up to 5 reads total) before treating a
-# non-uploaded asset as a real failure needing a destructive repair pass;
+# release state on this schedule (up to 5 reads total) before reporting
+# a non-uploaded asset as a failure;
 # tests may patch the schedule (zero waits disable the pause entirely).
 ASSET_STATE_POLL_BACKOFF = (3, 3, 3, 3)
 
@@ -43,13 +43,6 @@ def run(*args, check=True):
 
 def gh_json(*args):
     return json.loads(run("gh", *args).stdout)
-
-
-def older_tags(tags, current):
-    version = parse_tag(current)
-    if version is None:
-        raise ValueError("Invalid release tag")
-    return sorted({tag for tag in tags if parse_tag(tag) is not None and parse_tag(tag) < version})
 
 
 def main():
@@ -79,7 +72,7 @@ def main():
             f"SHA-256: {digest}")
 
     def ensure_assets():
-        """Deterministically make the draft hold exactly the freshly built APK set."""
+        """Upload to an empty draft, or verify its existing single APK."""
         existing = run("gh", "release", "view", tag, "--json", "isDraft,assets", check=False)
         if existing.returncode != 0:
             run("gh", "release", "create", tag, "--target", sha, "--draft", "--title",
@@ -94,15 +87,10 @@ def main():
             # A missing digest means GitHub is still computing it; verify() polls
             # that to completion instead of treating it as a repair trigger.
             return
-        if not info["isDraft"]:
+        if assets or not info["isDraft"]:
             raise RuntimeError(
-                f"Release {tag} is already published and does not match the verified APK; "
-                "refusing to modify a published release")
-        # Drop every pre-existing asset so reruns, stray files and stale
-        # uploads can never contaminate the release composition.
-        for asset in assets:
-            run("gh", "api", f"repos/{repo}/releases/assets/{asset['id']}", "-X", "DELETE")
-        run("gh", "release", "upload", tag, *files, "--clobber")
+                f"Release {tag} already contains different assets; refusing to replace them")
+        run("gh", "release", "upload", tag, *files)
 
     def verify():
         def snapshot():
@@ -117,9 +105,7 @@ def main():
             return uploaded == {name} and len(info["assets"]) == 1
 
         data = snapshot()
-        # GitHub may briefly report a fresh upload as not-yet-'uploaded': give it
-        # bounded retries with a short backoff instead of triggering an immediate
-        # destructive repair pass (delete + re-upload).
+        # GitHub may briefly report a fresh upload as not-yet uploaded.
         found = ""
         for attempt in range(len(ASSET_STATE_POLL_BACKOFF) + 1):
             if state_ready(data):
@@ -158,36 +144,15 @@ def main():
     try:
         data = verify()
     except DigestUnavailable:
-        # Digest latency is transient GitHub state, not a content problem:
-        # leave the asset untouched (no delete, no re-upload) and exit with a
-        # dedicated code so the run can simply be repeated once the digest lands.
         print("digest still pending after polling; release asset remains draft/incomplete")
         sys.exit(2)
-    except RuntimeError as exc:
-        # One deterministic repair pass rebuilding the asset set from the local APK.
-        print(f"Repairing draft {tag}: {exc}")
-        ensure_assets()
-        data = verify()
+
     if data["draft"]:
         run("gh", "release", "edit", tag, "--draft=false", "--latest")
     if verify()["draft"]:
         raise RuntimeError("Release is still a draft")
 
-    if run("gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha").stdout.strip() != sha:
-        return
-    # Only clean up after the new release is public and its APKs are present.
-    pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
-    # Cleanup may only touch fully published stable releases: drafts and
-    # prereleases are deliberately preserved.
-    releases = [item["tag_name"] for page in pages for item in page
-                if not item.get("draft") and not item.get("prerelease")]
-    for old in older_tags(releases, tag):
-        run("gh", "release", "delete", old, "--yes")
-    refs = run("git", "ls-remote", "--tags", "--refs", "origin").stdout.splitlines()
-    tags = [line.split("refs/tags/", 1)[1] for line in refs if "refs/tags/" in line]
-    for old in older_tags(tags, tag):
-        run("git", "push", "origin", f":refs/tags/{old}")
-    print(f"Published {tag} and removed older stable releases and tags")
+    print(f"Published {tag}; existing releases and tags were preserved")
 
 
 if __name__ == "__main__":

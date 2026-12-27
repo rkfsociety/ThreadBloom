@@ -437,6 +437,9 @@ pub struct AlternativeMetrics {
     pub winning: usize,
     pub dead_ends: usize,
     pub unexplored: usize,
+    pub risky_decisions: usize,
+    pub forced_planning_decisions: usize,
+    pub unresolved_decisions: usize,
     pub expanded: usize,
 }
 
@@ -452,10 +455,14 @@ pub fn analyze_alternatives(
         winning: 0,
         dead_ends: 0,
         unexplored: 0,
+        risky_decisions: 0,
+        forced_planning_decisions: 0,
+        unresolved_decisions: 0,
         expanded: 0,
     };
     let mut state = State::new(level);
     for &chosen in path {
+        let before = (result.winning, result.dead_ends, result.unexplored);
         for i in 0..level.rack.len() {
             if i == chosen || !state.unlocked(level, i) {
                 continue;
@@ -493,6 +500,12 @@ pub fn analyze_alternatives(
                 SearchStatus::BudgetExceeded => result.unexplored += 1,
             }
         }
+        let wins = result.winning - before.0;
+        let dead = result.dead_ends - before.1;
+        let unknown = result.unexplored - before.2;
+        result.risky_decisions += usize::from(dead > 0);
+        result.forced_planning_decisions += usize::from(dead > 0 && wins == 0 && unknown == 0);
+        result.unresolved_decisions += usize::from(unknown > 0);
         state.take(level, chosen)?;
     }
     Ok(result)
@@ -504,6 +517,7 @@ pub fn analyze_alternatives(
 pub struct PathMetrics {
     pub decisions: usize,
     pub legal_moves: usize,
+    pub forced_decisions: usize,
     pub immediate_dead_ends: usize,
     pub pressure_steps: usize,
     pub waiting_steps: usize,
@@ -515,6 +529,7 @@ pub fn analyze_path(level: &Level, path: &[usize]) -> Result<PathMetrics, String
     let mut metrics = PathMetrics {
         decisions: 0,
         legal_moves: 0,
+        forced_decisions: 0,
         immediate_dead_ends: 0,
         pressure_steps: 0,
         waiting_steps: 0,
@@ -534,6 +549,7 @@ pub fn analyze_path(level: &Level, path: &[usize]) -> Result<PathMetrics, String
         }
         metrics.decisions += 1;
         metrics.legal_moves += legal;
+        metrics.forced_decisions += usize::from(legal == 1);
         let removed = state.removed.iter().filter(|&&v| v).count();
         state.take(level, chosen)?;
         metrics.waiting_steps +=
@@ -640,6 +656,23 @@ pub fn builtin_level(index: usize) -> Level {
         _ => include_str!("../../../assets/levels/bloom.json"),
     };
     serde_json::from_str(source).expect("bundled level")
+}
+
+/// Layouts used by saved runs created before the campaign rebalance.
+/// The first four levels were not changed and do not need a snapshot.
+pub fn legacy_builtin_level(index: usize) -> Level {
+    let source = match index {
+        4 => include_str!("../../../assets/legacy-levels/harbor.json"),
+        5 => include_str!("../../../assets/legacy-levels/lantern.json"),
+        6 => include_str!("../../../assets/legacy-levels/koi.json"),
+        7 => include_str!("../../../assets/legacy-levels/garden.json"),
+        8 => include_str!("../../../assets/legacy-levels/moonrise.json"),
+        9 => include_str!("../../../assets/legacy-levels/mushroom.json"),
+        10 => include_str!("../../../assets/legacy-levels/sailfish.json"),
+        11 => include_str!("../../../assets/legacy-levels/orchid.json"),
+        _ => return builtin_level(index),
+    };
+    serde_json::from_str(source).expect("valid legacy level")
 }
 
 pub fn demo_level() -> Level {
@@ -769,6 +802,60 @@ mod tests {
         assert!(state.lost(&l));
         assert!(state.activate(&l, 0).is_err());
     }
+    #[test]
+    fn bounded_analysis_finds_a_real_slot_dead_end_without_assuming_unknowns() {
+        let level = builtin_level(1);
+        let mut path = vec![1, 2, 3, 5, 0];
+        path.extend((0..level.rack.len()).filter(|i| ![0, 1, 2, 3, 5].contains(i)));
+        let mut state = State::new(&level);
+        for &i in &path[..4] {
+            state.take(&level, i).unwrap();
+        }
+        let mut wrong = state.clone();
+        wrong.take(&level, 6).unwrap();
+        assert!(wrong.lost(&level));
+        state.take(&level, 0).unwrap();
+        assert!(!state.lost(&level));
+        let metrics = analyze_alternatives(&level, &path, 0).unwrap();
+        assert!(metrics.dead_ends > 0);
+        assert!(metrics.risky_decisions > 0);
+        assert!(metrics.unresolved_decisions > 0);
+        assert!(metrics.forced_planning_decisions <= metrics.risky_decisions);
+    }
+
+    #[test]
+    fn rebalanced_campaign_has_progressive_pressure_and_legacy_solutions() {
+        let mut previous_pressure = 0;
+        let mut previous_gates = 0;
+        for index in 4..LEVEL_COUNT {
+            let level = builtin_level(index);
+            let path = solve(&level, 100_000).unwrap();
+            let metrics = analyze_path(&level, &path).unwrap();
+            assert!(
+                metrics.waiting_steps > 0,
+                "level {index} has no waiting moves"
+            );
+            assert!(
+                metrics.pressure_steps >= previous_pressure,
+                "level {index} pressure regressed"
+            );
+            assert!(
+                level.obstacles.len() >= previous_gates,
+                "level {index} gate count regressed"
+            );
+            assert!(level.rack.windows(2).filter(|p| p[0] != p[1]).count() >= level.rack.len() / 4);
+            previous_pressure = metrics.pressure_steps;
+            previous_gates = level.obstacles.len();
+            let legacy = legacy_builtin_level(index);
+            let old_path = solve(&legacy, 100_000).unwrap();
+            let mut state = State::new(&legacy);
+            for i in old_path {
+                state.take(&legacy, i).unwrap();
+            }
+            assert!(state.won());
+        }
+    }
+
     #[test]
     fn search_distinguishes_dead_ends_and_budget() {
         let mut l = builtin_level(1);

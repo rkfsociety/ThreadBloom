@@ -1,5 +1,7 @@
 //! Original, deterministic pixel illustrations and their certified rack layouts.
-use thread_core::{solve_detailed, Level, Obstacle, State, Stitch};
+#[cfg(test)]
+use thread_core::{analyze_path, solve_detailed, State};
+use thread_core::{Level, Obstacle, Stitch};
 
 const SIDE: usize = 32;
 const RACK: usize = 100;
@@ -216,13 +218,6 @@ fn art(design: &str, x: f32, y: f32, ix: usize, iy: usize) -> usize {
     c
 }
 
-fn random(seed: &mut u32) -> u32 {
-    *seed ^= *seed << 13;
-    *seed ^= *seed >> 17;
-    *seed ^= *seed << 5;
-    *seed
-}
-
 pub fn generate(design: &str) -> Result<Level, String> {
     generate_with_seed(design, 0x9843a17)
 }
@@ -305,42 +300,43 @@ pub fn generate_with_seed(design: &str, seed: u32) -> Result<Level, String> {
         .flat_map(|(c, &n)| std::iter::repeat_n(c as u32, n))
         .collect();
     let gate_count = match design {
-        "harbor" => 4,
-        "lantern" => 5,
-        "koi" => 6,
-        "garden" => 7,
-        "moonrise" => 4,
-        "mushroom" => 5,
-        "sailfish" => 6,
+        "harbor" | "lantern" => 4,
+        "koi" | "garden" => 5,
+        "moonrise" | "mushroom" => 6,
+        "sailfish" => 7,
         _ => 8,
     };
+    // Place every key below every gate. The layout varies with the seed while
+    // retaining an acyclic bottom-up witness and the same obstacle rules.
     let obstacles = (0..gate_count)
-        .map(|i| Obstacle {
-            rect: if matches!(design, "moonrise" | "sailfish") {
-                [
+        .map(|i| {
+            let variant = (seed.wrapping_add(i as u32) % 3) as usize;
+            let rect = match variant {
+                0 => [
                     i as f32 / gate_count as f32,
-                    0.20 + (i % 2) as f32 * 0.16,
+                    0.08 + (i % 3) as f32 * 0.10,
                     1. / gate_count as f32,
-                    0.16,
-                ]
-            } else if matches!(design, "mushroom" | "orchid") {
-                [
+                    0.10,
+                ],
+                1 => [
+                    0.12 + (i % 3) as f32 * 0.18,
+                    i as f32 * 0.4 / gate_count as f32,
+                    0.18,
+                    0.4 / gate_count as f32,
+                ],
+                _ => [
                     i as f32 / gate_count as f32,
-                    0.12 + (i % 3) as f32 * 0.12,
+                    0.16 + (i % 2) as f32 * 0.12,
                     1. / gate_count as f32,
                     0.12,
-                ]
-            } else {
-                [
-                    i as f32 / gate_count as f32,
-                    0.,
-                    1. / gate_count as f32,
-                    0.30,
-                ]
-            },
-            unlock_after: vec![
-                ((SIDE * 3 / 4 + i % 4) * SIDE + (2 * i + 1) * SIDE / (2 * gate_count)) as u32,
-            ],
+                ],
+            };
+            let key_col = (2 * i + 1) * SIDE / (2 * gate_count);
+            let mut unlock_after = vec![((SIDE * 3 / 4 + i % 3) * SIDE + key_col) as u32];
+            if matches!(design, "moonrise" | "mushroom" | "sailfish" | "orchid") && i % 2 == 0 {
+                unlock_after.push(((SIDE - 1) * SIDE + (key_col + SIDE / 2) % SIDE) as u32);
+            }
+            Obstacle { rect, unlock_after }
         })
         .collect();
     let mut level = Level {
@@ -353,48 +349,58 @@ pub fn generate_with_seed(design: &str, seed: u32) -> Result<Level, String> {
         stitches,
         obstacles,
     };
-    let mut seed = if seed == 0 { 0x9843a17 } else { seed };
-    let initial = level.rack.clone();
-    for _ in 0..64 {
-        level.rack.clone_from(&initial);
-        let mut state = State::new(&level);
-        let mut complete = true;
-        for i in 0..RACK {
-            let before = state.removed.iter().filter(|&&v| v).count();
-            let mut candidates = Vec::new();
-            let mut visited = [false; 6];
-            for j in i..RACK {
-                let color = level.rack[j] as usize;
-                if visited[color] {
-                    continue;
-                }
-                visited[color] = true;
-                level.rack.swap(i, j);
-                let mut next = state.clone();
-                if next.take(&level, i).is_ok() && !next.lost(&level) {
-                    let removed = next.removed.iter().filter(|&&v| v).count() - before;
-                    let empty = next.slots.iter().filter(|s| s.is_none()).count();
-                    let score = removed as f32 * 2.
-                        + empty as f32 * 3.
-                        + (random(&mut seed) % 1200) as f32 / 100.;
-                    candidates.push((score, j, next));
-                }
-                level.rack.swap(i, j);
+    let target_empty = if matches!(design, "harbor" | "lantern" | "koi") {
+        3.0_f32
+    } else {
+        2.0_f32
+    };
+    crate::rack::construct(&mut level, seed, target_empty, |level, metrics| {
+        let pressure = metrics.pressure_steps;
+        let in_band = match design {
+            "harbor" => pressure <= 15,
+            "lantern" | "koi" => (5..=30).contains(&pressure),
+            "garden" | "moonrise" => (10..=45).contains(&pressure),
+            _ => pressure >= 20,
+        };
+        metrics.waiting_steps > 0
+            && metrics.immediate_dead_ends > 0
+            && in_band
+            && crate::rack::diverse(level)
+    })?;
+    Ok(level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_candidates_are_nontrivial_diverse_and_replayable() {
+        for design in [
+            "harbor", "lantern", "koi", "garden", "moonrise", "mushroom", "sailfish", "orchid",
+        ] {
+            let first = generate_with_seed(design, 1).unwrap();
+            let second = generate_with_seed(design, 2).unwrap();
+            assert_ne!(
+                first.obstacles[0].rect, second.obstacles[0].rect,
+                "{design}"
+            );
+            let path = solve_detailed(&first, 100_000).unwrap().path.unwrap();
+            let metrics = analyze_path(&first, &path).unwrap();
+            assert!(metrics.waiting_steps > 0, "{design}");
+            assert!(
+                first
+                    .rack
+                    .windows(2)
+                    .filter(|pair| pair[0] != pair[1])
+                    .count()
+                    >= first.rack.len() / 4
+            );
+            let mut state = State::new(&first);
+            for i in path {
+                state.take(&first, i).unwrap();
             }
-            let Some((_, j, next)) = candidates.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))
-            else {
-                complete = false;
-                break;
-            };
-            level.rack.swap(i, j);
-            state = next;
-        }
-        if complete && state.won() {
-            let report = solve_detailed(&level, 100_000)?;
-            if report.path.is_some() {
-                return Ok(level);
-            }
+            assert!(state.won());
         }
     }
-    Err("could not construct a certified rack".into())
 }

@@ -55,12 +55,11 @@ class PublishTests(unittest.TestCase):
                 os.chdir(cwd)
         return calls
 
-    def test_cleanup_follows_publication(self):
+    def test_publication_preserves_previous_releases_and_tags(self):
         calls = self.exercise()
-        edit = next(i for i, c in enumerate(calls) if c[:3] == ("gh", "release", "edit"))
-        delete = next(i for i, c in enumerate(calls) if c[:3] == ("gh", "release", "delete"))
-        self.assertLess(edit, delete)
-        self.assertIn(("git", "push", "origin", ":refs/tags/v1.1.0"), calls)
+        self.assertTrue(any(c[:3] == ("gh", "release", "edit") for c in calls))
+        self.assertFalse(any(c[:3] == ("gh", "release", "delete") for c in calls))
+        self.assertFalse(any(c[:2] == ("git", "push") for c in calls))
 
     def test_invalid_asset_never_deletes(self):
         calls = self.exercise(valid=False)
@@ -189,24 +188,21 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
         self.assertEqual(rel["assets"][0]["digest"], GOOD_DIGEST)
 
-    def test_existing_draft_stray_assets_are_replaced(self):
-        self.gh.releases["v1.2.0"] = {"draft": True, "assets": [
+    def test_existing_draft_stray_assets_are_preserved(self):
+        assets = [
             {"id": 11, "name": "ThreadBloom.apk", "state": "uploaded", "digest": STALE_DIGEST},
-            {"id": 12, "name": "stray.zip", "state": "uploaded", "digest": STALE_DIGEST}]}
-        self.run_main()
-        self.assertEqual(len(deletes_of(self.gh.calls)), 2)
-        rel = self.gh.releases["v1.2.0"]
-        self.assertFalse(rel["draft"])
-        self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
-        self.assertEqual(rel["assets"][0]["digest"], GOOD_DIGEST)
+            {"id": 12, "name": "stray.zip", "state": "uploaded", "digest": STALE_DIGEST}]
+        self.gh.releases["v1.2.0"] = {"draft": True, "assets": list(assets)}
+        with self.assertRaisesRegex(RuntimeError, "refusing to replace"):
+            self.run_main()
+        self.assertEqual(self.gh.releases["v1.2.0"]["assets"], assets)
+        self.assertEqual(deletes_of(self.gh.calls), [])
 
-    def test_digest_mismatch_is_reported_after_one_repair_pass(self):
+    def test_digest_mismatch_is_reported_without_repair(self):
         self.gh.stale_upload = True
         with self.assertRaisesRegex(RuntimeError, "digest mismatch"):
             self.run_main()
-        # The repair pass ran (assets deleted and re-uploaded), but verification refused.
-        self.assertTrue(deletes_of(self.gh.calls))
-        self.assertFalse(any(c[:3] == ("gh", "release", "delete") for c in self.gh.calls))
+        self.assertEqual(deletes_of(self.gh.calls), [])
         self.assertFalse(any(c[:3] == ("gh", "release", "edit") for c in self.gh.calls))
 
     def test_digest_becomes_available_after_polls(self):
@@ -220,12 +216,13 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
                 result = gh(*args, check=check)
                 if tuple(args)[:2] == ("gh", "api") and "--paginate" in args:
                     observations["count"] += 1
-                    if observations["count"] > 2:
-                        # GitHub finished computing the digest asynchronously.
-                        for rel in gh.releases.values():
-                            for asset in rel["assets"]:
-                                if asset.get("digest") is None:
-                                    asset["digest"] = GOOD_DIGEST
+                    if observations["count"] <= 2:
+                        pages = json.loads(result.stdout)
+                        for page in pages:
+                            for release in page:
+                                for asset in release["assets"]:
+                                    asset["digest"] = None
+                        result.stdout = json.dumps(pages)
                 return result
 
         self.gh = MaturingProxy()
@@ -329,7 +326,7 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
     def test_rerun_is_idempotent(self):
         # Start from an existing empty draft so the first run takes the upload path.
         self.gh.releases["v1.2.0"] = {"draft": True, "assets": []}
-        # Seed an old published release so the post-publication cleanup path runs.
+        # Seed an old published release that must remain after publication.
         self.gh.releases["v1.1.0"] = {"draft": False, "assets": [
             {"id": 5, "name": "ThreadBloom-1.1.0.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
         self.run_main()
@@ -337,14 +334,14 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         rel = self.gh.releases["v1.2.0"]
         self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
         releases_deleted = [c for c in self.gh.calls if c[:3] == ("gh", "release", "delete")]
-        self.assertEqual(releases_deleted, [("gh", "release", "delete", "v1.1.0", "--yes")])
+        self.assertEqual(releases_deleted, [])
         uploads = [c for c in self.gh.calls if c[:3] == ("gh", "release", "upload")]
         self.assertEqual(len(uploads), 1)
 
     def test_published_release_with_bad_content_refuses_to_change(self):
         self.gh.releases["v1.2.0"] = {"draft": False, "assets": [
             {"id": 21, "name": "ThreadBloom.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
-        with self.assertRaisesRegex(RuntimeError, "already published"):
+        with self.assertRaisesRegex(RuntimeError, "refusing to replace"):
             self.run_main()
         self.assertEqual(deletes_of(self.gh.calls), [])
 
@@ -376,9 +373,8 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.assertIn("v1.2.0", note)
         self.assertIn("SHA-256:", note)
 
-    def test_cleanup_keeps_draft_and_prerelease(self):
-        # Seed the mock repo: one ordinary old release plus a draft and a
-        # pre-release that cleanup must leave untouched.
+    def test_publication_keeps_all_previous_releases(self):
+        # Published, draft and prerelease versions all remain untouched.
         self.gh.releases["v1.1.0"] = {"draft": False, "prerelease": False, "assets": [
             {"id": 31, "name": "ThreadBloom-1.1.0.apk", "state": "uploaded",
              "digest": STALE_DIGEST}]}
@@ -389,9 +385,9 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.run_main()
         self.assertIn("v0.0.1", self.gh.releases)
         self.assertIn("v0.0.2", self.gh.releases)
-        self.assertNotIn("v1.1.0", self.gh.releases)
+        self.assertIn("v1.1.0", self.gh.releases)
         releases_deleted = [c for c in self.gh.calls if c[:3] == ("gh", "release", "delete")]
-        self.assertEqual(releases_deleted, [("gh", "release", "delete", "v1.1.0", "--yes")])
+        self.assertEqual(releases_deleted, [])
 
 
 if __name__ == "__main__":

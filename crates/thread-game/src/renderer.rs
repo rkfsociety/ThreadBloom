@@ -285,6 +285,7 @@ impl Gpu {
         let aspect = self.config.width as f32 / self.config.height as f32;
         // A column is ordered top to bottom. Only the column whose lowest
         // pixel was consumed interpolates from its old height.
+        let bottom_markers = play::bottom_markers(level, state);
         let gates: Vec<_> = level
             .obstacles
             .iter()
@@ -316,7 +317,9 @@ impl Gpu {
                         1. - (height as f32 + 0.5 + fall) * level.cell_size,
                     ]);
                     let mut color = rgb(level.palette[stitch.color as usize]);
-                    let locked = gates.iter().any(|o| o.covers(stitch.position));
+                    let marker = bottom_markers[i];
+                    let locked = gates.iter().any(|o| o.covers(stitch.position))
+                        || marker == Some(play::BottomMarker::Blocked);
                     if locked {
                         for c in &mut color[..3] {
                             *c *= 0.42;
@@ -340,6 +343,25 @@ impl Gpu {
                             position: pos,
                             color: [0.53, 0.59, 1., 0.75],
                             shape: [3., r, r * aspect * 0.18, 0.],
+                        });
+                    }
+                    // A solid underline survives small screens: gold identifies a
+                    // prerequisite, pale teal identifies a currently windable pixel.
+                    if let Some(marker) = marker {
+                        let color = match marker {
+                            play::BottomMarker::Key => [1.0, 0.77, 0.26, 1.0],
+                            play::BottomMarker::Available => [0.68, 0.93, 0.86, 1.0],
+                            play::BottomMarker::Blocked => [0.60, 0.65, 1.0, 1.0],
+                        };
+                        instances.push(Instance {
+                            position: [pos[0], pos[1] - r * aspect * 0.82],
+                            color,
+                            shape: [
+                                3.,
+                                r * 0.72,
+                                (r * aspect * 0.14).max(1. / self.config.height as f32),
+                                0.,
+                            ],
                         });
                     }
                 }

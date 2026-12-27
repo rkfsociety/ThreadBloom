@@ -103,6 +103,41 @@ pub fn winding_colors(level: &Level, state: &State) -> Vec<bool> {
     colors
 }
 
+/// Bottom stitches can wind, wait for a dependency, or unlock another stitch/gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BottomMarker {
+    Available,
+    Key,
+    Blocked,
+}
+
+pub fn bottom_markers(level: &Level, state: &State) -> Vec<Option<BottomMarker>> {
+    let mut keys = std::collections::HashSet::new();
+    for gate in &level.obstacles {
+        if !state.obstacle_open(level, gate) {
+            keys.extend(gate.unlock_after.iter().copied());
+        }
+    }
+    for (i, stitch) in level.stitches.iter().enumerate() {
+        if !state.removed[i] {
+            keys.extend(stitch.requires.iter().copied());
+        }
+    }
+    let mut markers = vec![None; level.stitches.len()];
+    for col in &state.stacks {
+        if let Some(&i) = col.last() {
+            markers[i] = Some(if !state.exposed(level, i) {
+                BottomMarker::Blocked
+            } else if keys.contains(&level.stitches[i].id) {
+                BottomMarker::Key
+            } else {
+                BottomMarker::Available
+            });
+        }
+    }
+    markers
+}
+
 pub fn move_hint(level: &Level, state: &State, colors: &[bool], i: usize) -> MoveHint {
     if !state.unlocked(level, i) {
         MoveHint::Locked
@@ -296,6 +331,25 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bottom_markers_distinguish_keys_and_blocked_stitches() {
+        let mut level = thread_core::builtin_level(0);
+        level.obstacles.clear();
+        for stitch in &mut level.stitches {
+            stitch.requires.clear();
+        }
+        let state = State::new(&level);
+        let key = *state.stacks[0].last().unwrap();
+        let blocked = *state.stacks[1].last().unwrap();
+        let key_id = level.stitches[key].id;
+        level.stitches[blocked].requires.push(key_id);
+        let state = State::new(&level);
+        let markers = bottom_markers(&level, &state);
+        assert_eq!(markers[key], Some(BottomMarker::Key));
+        assert_eq!(markers[blocked], Some(BottomMarker::Blocked));
+        let other = *state.stacks[2].last().unwrap();
+        assert_eq!(markers[other], Some(BottomMarker::Available));
+    }
     #[test]
     fn hints_follow_exposed_bottom_stitches_and_slot_capacity() {
         let level = thread_core::builtin_level(0);

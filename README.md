@@ -47,12 +47,35 @@ cargo run -p thread-tools -- original harbor harbor.json
 cargo run --release -p thread-tools -- stress 100
 ```
 
-Harbor, Lantern, Koi and Garden are original procedural pixel illustrations
-created in `crates/thread-tools/src/original.rs`. The generator constructs
-and verifies a playable rack. Reproduce each asset with
-`thread-tools original harbor|lantern|koi|garden|moonrise|mushroom|sailfish|orchid OUTPUT`, selecting one
-design per invocation.
+The procedural illustrations and gate layouts are original work in
+`crates/thread-tools/src/original.rs`. The rack constructor rejects candidates
+without a waiting move or with fewer than one color transition per four cells;
+procedural candidates also need a proven immediately losing alternative, while
+image candidates must show an immediate loss or pressure on four slots;
+it gives up after 64 attempts rather than exporting an uncertified candidate.
+Image generation uses the same filter and may reject a simple image or layer
+configuration; add colors or dependencies and try again. A verified path is a
+constructive witness, not a proof that every move succeeds.
+
+The current campaign artwork is reproducible with `thread-tools original DESIGN
+OUTPUT SEED`. In campaign order, the design and seed pairs are harbor/14,
+lantern/5, koi/72, garden/19, moonrise/15, mushroom/11, sailfish/7 and
+orchid/33. Existing started runs retain their previous layout using the
+snapshots under `assets/legacy-levels`; new runs use the revised campaign.
+The gold underline marks an exposed key for a still-locked stitch or gate;
+pale teal marks another exposed stitch and violet marks a blocked bottom stitch.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.
 
-The `analyze` command reports metrics along the returned solution: total legal choices, immediately losing alternatives after forced winding, steps ending with at most one free slot, and steps with no winding. It also explores alternative taps on that path with a shared state-expansion budget and reports winning alternatives, proven dead ends, and unexplored alternatives separately. Earlier alternatives consume the budget first, so these counts are path- and order-dependent and are not a difficulty classification or a proof that unexplored alternatives are safe.
+The `analyze` command reports legal and forced choices, immediately losing
+alternatives, slot pressure and waiting steps on a verified solution. Bounded
+search also counts winning alternatives, proven dead ends and unexplored
+alternatives separately. A forced-planning decision is counted only when every
+alternative tap at that particular solution state is proven losing; a state
+with any unexplored alternative cannot qualify. The shared budget is consumed
+in path and rack order;
+unknown alternatives are never counted as safe or dead. The easy/moderate/hard
+label is an uncalibrated heuristic based on these path signals, not a prediction
+of player performance or proof that a level has no deeper dead ends. The report
+marks a solution as trivial when it has no waiting, slot pressure or immediately
+losing alternatives. Rack color transitions are a separate diversity signal.

@@ -52,12 +52,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Keep the offline browser editor separate from the Android build. No Pages deployment.
 - [x] Configure a persistent production keystore in GitHub Actions secrets.
 - [x] Android 14 emulator retained tutorial completion on an in-place upgrade from v0.3.0 to build 1015. That candidate was withheld after a separate Android 15 GPU limit failure.
-- Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Older releases and version tags are removed only after successful publication.
+- Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Existing releases and version tags are preserved.
 
 - [x] Add an Android emulator release gate for tutorial, blocked taps, win, loss, undo and resume. Inspect android-screens in the run for runtime evidence.
-- [x] Harden draft-release recovery in the release script: deterministic asset replacement, one repair pass on digest mismatch, refusal to modify published releases; five mocked gh CLI recovery tests added.
-- [x] Publish hardening: bounded digest polling in publish_release.py (a missing digest means GitHub is still computing it and never triggers a repair pass; mismatch alone does) with two mocked digest tests, and a tolerant CI previous-APK step that warns and skips the upgrade test instead of hard-failing. Locally verified: scripts python tests 15/15, cargo fmt/test/clippy green; the next GitHub Actions run outcome remains open.
-- [x] Release pipeline hardening: publish_release.py normalizes digests (case/prefix-insensitive) with a ~3-minute backoff poll and raw-digest logging, gh release create uses --notes only (no conflicting --generate-notes), cleanup no longer deletes draft/prerelease releases; test_publish.py 13/13 plus test_release 2/2 and test_smoke 3/3 green, cargo fmt/test/clippy clean on host. The next GitHub Actions run result remains open.
+- [x] Verify release digests and refuse to replace conflicting existing release or draft assets; mocked gh CLI tests cover publication and conflict handling.
+- [x] Poll for asynchronously computed asset digests and retain a tolerant CI previous-APK step that warns when the upgrade test is unavailable.
+- [x] Normalize digest case/prefix, use bounded polling and publish with explicit release notes. The publisher preserves existing releases, tags and conflicting draft assets.
 
 ## 6. Next game iteration
 
@@ -102,12 +102,14 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Run 100 seeded generated levels through validation, the solver and forced-winding replay. Android x86_64 check and Clippy pass.
 - [ ] Verify physical-device behavior.
 
-## 10. Difficulty research
+## 10. Difficulty and campaign balance
 
-- [x] Report legal choices, immediately losing alternatives, slot pressure and waiting moves along a verified solution in `thread-tools analyze`. Host workspace checks pass; 1,000 seeded generated levels validated, solved and replayed.
-- [x] Analyze all 12 bundled levels. Their returned solutions have zero waiting steps, slot-pressure steps and immediate losing alternatives. These path-specific results do not rule out deeper dead ends.
-- [ ] Explore alternative paths with a bounded search and distinguish proven dead ends from unexplored outcomes. Calibrate difficulty classification against representative playtests; reject trivial or repetitive candidates, tune campaign progression and diversify obstacles.
-- [ ] Improve complex-board readability and inspect Android smoke screenshots. Verify difficulty and mobile behavior on physical devices.
+- [x] Analyze legal and forced choices, waiting moves, slot pressure and immediate losses on a verified solution. Bounded alternative search distinguishes proven dead ends from budget exhaustion; its coverage depends on the path, rack order and budget.
+- [x] Add an explicitly heuristic easy/moderate/hard classification and reject procedural and image-generated candidates with trivial witness paths or repetitive racks. Original gate geometry and one- or two-key dependencies vary by seed.
+- [x] Rebalance the eight later campaign levels using path pressure targets. Their verified solutions have 5, 10, 15, 20, 25, 30, 35 and 40 steps with at most one free slot; the first four introductory levels remain unchanged. Preserve started old runs with immutable legacy layouts and migrate their saved rack indices.
+- [x] Add visual markers for accessible bottom stitches, blocked stitches and keys, including a one-pixel minimum underline on small surfaces. A host test covers marker semantics; device acceptance remains open.
+- [ ] Calibrate the heuristic and progression against observed player failures; incomplete bounded searches cannot prove an alternative safe or a level nontrivial.
+- [x] Android 15 x86_64 emulator smoke passed with a locally debug-signed APK; inspected tutorial/victory and a 32×32 Orchid field at 360×640, including a four-slot state. A legacy-format progress fixture restored two saved levels and accepted the next Harbor tap on the emulator.
+- [ ] Verify readability, progression and performance on physical devices; the signed release smoke and in-place production upgrade remain CI gates.
 
-- [x] Add bounded alternative-path exploration to `thread-tools analyze`, distinguishing proven dead ends from budget exhaustion. All 12 bundled levels solved with a 1,000-state alternative budget; every level still had unexplored alternatives, so this is not a difficulty certification. Host fmt, workspace tests and clippy passed, and 1,000 generated seeds validated, solved and replayed.
-- [ ] Calibrate and implement difficulty classification and candidate rejection; rebalance campaign progression and obstacles without invalidating existing progress.
+- [x] Preserve existing releases, tags and conflicting draft assets during publication; the release script refuses replacement instead of deleting external data.

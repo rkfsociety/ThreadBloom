@@ -17,7 +17,7 @@ For a local signed release, set THREADBLOOM_KEYSTORE, THREADBLOOM_STORE_PASSWORD
 
 ## Versioning
 
-Main builds use the latest stable version tag. Conventional feat commits increment minor, breaking changes increment major, and other changes increment patch. Android versionCode uses the Actions run number plus 1000. The release contains only ThreadBloom.apk. Old stable releases and tags are removed after the new APK is public and its SHA-256 digest matches the local artifact.
+Main builds use the latest stable version tag. Conventional feat commits increment minor, breaking changes increment major, and other changes increment patch. Android versionCode uses the Actions run number plus 1000. The release contains only ThreadBloom.apk. Existing releases and tags are preserved. A conflicting draft is left untouched for manual review.
 
 ## Development levels
 
