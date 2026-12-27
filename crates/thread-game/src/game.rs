@@ -1,7 +1,13 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 //! ThreadBloom GPU client. The rules remain in thread-core.
 use crate::{progress, spool};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 use thread_core::{builtin_level, Level, State, Thread, LEVEL_COUNT};
 #[cfg(target_os = "android")]
 use winit::event_loop::EventLoop;
@@ -31,6 +37,7 @@ struct Gpu {
     instances: wgpu::Buffer,
     capacity: usize,
     spools: spool::Spools,
+    lost: Arc<AtomicBool>,
 }
 impl Gpu {
     async fn new(window: Arc<Window>) -> Self {
@@ -54,6 +61,16 @@ impl Gpu {
             )
             .await
             .expect("GPU device");
+        let lost = Arc::new(AtomicBool::new(false));
+        let lost_signal = lost.clone();
+        let wake = window.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            if reason == wgpu::DeviceLostReason::Unknown {
+                eprintln!("GPU device lost: {message}");
+                lost_signal.store(true, Ordering::Release);
+                wake.request_redraw();
+            }
+        });
         let config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("surface configuration");
@@ -91,6 +108,7 @@ impl Gpu {
             instances,
             capacity,
             spools,
+            lost,
         }
     }
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -701,6 +719,18 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self
+                    .game
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| gpu.lost.load(Ordering::Acquire))
+                {
+                    if let Some(old) = self.game.gpu.take() {
+                        let window = old.window.clone();
+                        drop(old);
+                        self.game.gpu = Some(pollster::block_on(Gpu::new(window)));
+                    }
+                }
                 let now = std::time::Instant::now();
                 let dt = self
                     .last_frame

@@ -24,7 +24,8 @@
 
 ## 4. Rendering
 - [x] Lathed spool meshes, reusable instance buffer and elapsed-time animation.
-- [ ] Add texture atlas, device-loss recovery and frame pacing benchmarks.
+- [x] Add device-loss recovery and surface reconfiguration.
+- [ ] Add texture atlas and frame pacing benchmarks.
 - Acceptance requires stable frame pacing on a documented midrange Android device.
 
 ## 5. Delivery
