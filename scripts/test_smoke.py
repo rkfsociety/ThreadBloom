@@ -6,6 +6,16 @@ import android_smoke
 
 
 class SmokeWaitTests(unittest.TestCase):
+    def test_anr_and_crash_detection_ignores_old_and_other_events(self):
+        old = f"1 am_anr: {android_smoke.PACKAGE}"
+        new = f"2 am_crash: {android_smoke.PACKAGE}"
+        log = f"{old}\n{new}\n3 am_anr: another.app\n".encode()
+        with mock.patch.object(android_smoke, "adb", return_value=log):
+            self.assertEqual(android_smoke.failure_events(), {old, new})
+            with self.assertRaisesRegex(RuntimeError, "ANR or crash"):
+                android_smoke.check_no_failures({old})
+            android_smoke.check_no_failures({old, new})
+
     def test_explicit_activity_across_upgrade(self):
         for activity in ("android.app.NativeActivity", ".BloomActivity"):
             component = android_smoke.PACKAGE + "/" + activity

@@ -69,6 +69,79 @@ pub fn toolbar_hit(x: f32, y: f32) -> Option<usize> {
     (0..4).find(|&i| (x - (i as f32 * 0.5 - 0.75)).abs() <= 0.234)
 }
 
+/// Presentation of a rack cell after the previous move has settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveHint {
+    Locked,
+    Waiting,
+    Winds,
+    Full,
+}
+
+/// The same exposed bottom stitches used by the rules determine immediate winding.
+pub fn winding_colors(level: &Level, state: &State) -> Vec<bool> {
+    let mut colors = vec![false; level.palette.len()];
+    for col in &state.stacks {
+        if let Some(&i) = col.last() {
+            if state.exposed(level, i) {
+                colors[level.stitches[i].color as usize] = true;
+            }
+        }
+    }
+    colors
+}
+
+pub fn move_hint(level: &Level, state: &State, colors: &[bool], i: usize) -> MoveHint {
+    if !state.unlocked(level, i) {
+        MoveHint::Locked
+    } else if state.slots.iter().all(Option::is_some) {
+        MoveHint::Full
+    } else if colors[level.rack[i] as usize] {
+        MoveHint::Winds
+    } else {
+        MoveHint::Waiting
+    }
+}
+
+pub fn slot_risk(state: &State) -> (usize, bool) {
+    let occupied = state.slots.iter().filter(|s| s.is_some()).count();
+    (occupied, occupied + 1 >= state.slots.len())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rejection {
+    Locked,
+    Full,
+    Guided,
+}
+
+#[derive(Clone, Copy)]
+pub struct Feedback {
+    pub cell: usize,
+    pub reason: Rejection,
+    pub remaining: f32,
+}
+
+impl Feedback {
+    pub fn new(cell: usize, reason: Rejection) -> Self {
+        Self {
+            cell,
+            reason,
+            remaining: 0.7,
+        }
+    }
+
+    pub fn advance(&mut self, dt: f32) -> bool {
+        self.remaining = (self.remaining - dt.max(0.)).max(0.);
+        self.remaining > 0.
+    }
+}
+
+/// Convert NDC to equal physical units for the Verlet simulation.
+fn thread_point(p: [f32; 2], aspect: f32) -> [f32; 2] {
+    [p[0] * aspect, p[1]]
+}
+
 fn bottom(l: &Level, i: usize) -> [f32; 2] {
     [
         (l.column(&l.stitches[i]) as f32 + 0.5) * l.cell_size,
@@ -104,9 +177,9 @@ impl Animation {
     /// Return true when all automatic work has settled.
     pub fn advance(&mut self, state: &mut State, l: &Level, aspect: f32, dt: f32) -> bool {
         let duration = match self.phase {
-            Phase::Flight(_) => 0.27,
-            Phase::Wind(..) => 0.049,
-            Phase::Fall(_) => 0.048,
+            Phase::Flight(_) => 0.34,
+            Phase::Wind(..) => 0.060,
+            Phase::Fall(_) => 0.075,
         };
         self.t = (self.t + dt / duration).min(1.);
         if let Phase::Wind(i, thread) = &mut self.phase {
@@ -125,7 +198,11 @@ impl Animation {
             let steps = (self.acc / WIND_STEP) as usize;
             self.acc -= steps as f32 * WIND_STEP;
             for _ in 0..steps {
-                thread.step(start, end, WIND_STEP);
+                thread.step(
+                    thread_point(start, aspect),
+                    thread_point(end, aspect),
+                    WIND_STEP,
+                );
             }
         }
         if self.t < 1. {
@@ -145,7 +222,14 @@ impl Animation {
             let (c, s) = layout(aspect);
             let [x, y] = bottom(l, i);
             let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
-            self.phase = Phase::Wind(i, Thread::new(start, slot(l, target), 12));
+            self.phase = Phase::Wind(
+                i,
+                Thread::new(
+                    thread_point(start, aspect),
+                    thread_point(slot(l, target), aspect),
+                    12,
+                ),
+            );
             self.target = target;
             self.t = 0.;
             self.acc = 0.;
@@ -200,6 +284,42 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hints_follow_exposed_bottom_stitches_and_slot_capacity() {
+        let level = thread_core::builtin_level(0);
+        let mut state = State::new(&level);
+        let colors = winding_colors(&level, &state);
+        assert!(colors.iter().any(|&v| v));
+        assert_eq!(
+            move_hint(&level, &state, &colors, level.columns),
+            MoveHint::Locked
+        );
+        let i = (0..level.columns)
+            .find(|&i| colors[level.rack[i] as usize])
+            .unwrap();
+        assert_eq!(move_hint(&level, &state, &colors, i), MoveHint::Winds);
+        let waiting = vec![false; level.palette.len()];
+        assert_eq!(move_hint(&level, &state, &waiting, i), MoveHint::Waiting);
+        state.slots.fill(Some(thread_core::Spool {
+            color: 0,
+            used: 0,
+            capacity: 1,
+        }));
+        assert_eq!(slot_risk(&state), (level.slots, true));
+        assert_eq!(move_hint(&level, &state, &colors, i), MoveHint::Full);
+    }
+
+    #[test]
+    fn rejection_feedback_expires_without_changing_rules() {
+        for reason in [Rejection::Locked, Rejection::Full, Rejection::Guided] {
+            let mut f = Feedback::new(3, reason);
+            assert_eq!(f.cell, 3);
+            assert_eq!(f.reason, reason);
+            assert!(f.advance(0.2));
+            assert!(!f.advance(1.));
+        }
+    }
+
     #[test]
     fn picker_and_picture_fit_portrait_surfaces() {
         assert_eq!(TUTORIAL_TAPS, [0, 1, 8]);

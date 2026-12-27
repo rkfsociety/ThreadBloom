@@ -21,6 +21,8 @@ struct Game {
     menu: bool,
     tutorial: Option<usize>,
     custom: bool,
+    feedback: Option<play::Feedback>,
+    transition: f32,
 }
 impl Game {
     fn new(directory: Option<PathBuf>) -> Self {
@@ -69,6 +71,8 @@ impl Game {
             menu: false,
             tutorial,
             custom,
+            feedback: None,
+            transition: 0.,
         }
     }
     fn receive_import(&mut self) {
@@ -115,6 +119,8 @@ impl Game {
             self.progress.current = index;
             self.progress.moves = self.progress.saved_moves.remove(&index).unwrap_or_default();
         }
+        self.feedback = None;
+        self.transition = 0.65;
         self.level = builtin_level(index);
         self.custom = false;
         self.menu = false;
@@ -134,6 +140,8 @@ impl Game {
         self.redraw();
     }
     fn reset(&mut self) {
+        self.feedback = None;
+        self.transition = 0.;
         self.state = State::new(&self.level);
         self.history.clear();
         self.menu = false;
@@ -149,6 +157,8 @@ impl Game {
     }
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
+            self.feedback = None;
+            self.transition = 0.;
             self.state = state;
             self.animation = None;
             if !self.custom {
@@ -160,6 +170,9 @@ impl Game {
             }
             self.redraw();
         }
+    }
+    fn transient(&self) -> bool {
+        self.feedback.is_some() || self.transition > 0.
     }
     fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
@@ -203,14 +216,14 @@ impl Game {
         }
         if self.state.won() {
             if self.animation.is_none() && nx.abs() < 0.55 {
-                if (-0.20..0.12).contains(&ny) {
+                if (-0.63..-0.35).contains(&ny) {
                     if let Some(next) = self.progress.next_level().filter(|_| !self.custom) {
                         self.select_level(next);
                     } else {
                         self.menu = true;
                         self.redraw();
                     }
-                } else if (-0.52..-0.20).contains(&ny) {
+                } else if (-0.92..-0.63).contains(&ny) {
                     self.reset();
                 }
             }
@@ -221,21 +234,34 @@ impl Game {
         }
         if self.state.lost(&self.level) {
             if nx.abs() < 0.55 {
-                if (-0.20..0.12).contains(&ny) {
+                if (-0.63..-0.35).contains(&ny) {
                     self.undo()
-                } else if (-0.52..-0.20).contains(&ny) {
+                } else if (-0.92..-0.63).contains(&ny) {
                     self.reset()
                 }
             }
             return;
         }
         if let Some(i) = play::hit(&self.level, nx, ny) {
-            if self
+            let reason = if self
                 .tutorial
                 .is_some_and(|step| play::TUTORIAL_TAPS[step] != i)
             {
+                Some(play::Rejection::Guided)
+            } else if !self.state.unlocked(&self.level, i) {
+                Some(play::Rejection::Locked)
+            } else if self.state.slots.iter().all(Option::is_some) {
+                Some(play::Rejection::Full)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                self.feedback = Some(play::Feedback::new(i, reason));
+                self.redraw();
                 return;
             }
+            self.feedback = None;
+            self.transition = 0.;
             let before = self.state.clone();
             if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
                 self.history.push(before);
@@ -248,6 +274,12 @@ impl Game {
         }
     }
     fn tick(&mut self, dt: f32) {
+        self.transition = (self.transition - dt).max(0.);
+        if let Some(feedback) = &mut self.feedback {
+            if !feedback.advance(dt) {
+                self.feedback = None;
+            }
+        }
         let Some(gpu) = &self.gpu else { return };
         let aspect = gpu.config.width as f32 / gpu.config.height as f32;
         let Some(animation) = &mut self.animation else {
@@ -319,7 +351,7 @@ impl App {
         if celebration.is_none() {
             self.celebration = None;
         }
-        if self.game.animation.is_none() && celebration.is_none() {
+        if self.game.animation.is_none() && celebration.is_none() && !self.game.transient() {
             self.last_frame = None;
         }
         if let Some(gpu) = &mut self.game.gpu {
@@ -334,6 +366,8 @@ impl App {
                 russian: self.game.russian,
                 menu: self.game.menu.then_some(&self.game.progress),
                 tutorial: self.game.tutorial,
+                feedback: self.game.feedback,
+                transition: self.game.transition,
                 celebration,
                 completion: (self.game.state.won()
                     && self.game.animation.is_none()
@@ -414,7 +448,8 @@ pub fn run(android_app: android_activity::AndroidApp) {
             .gpu
             .as_ref()
             .is_some_and(|g| g.dirty.load(Ordering::Acquire));
-        let animating = app.game.animation.is_some() || app.celebration.is_some();
+        let animating =
+            app.game.animation.is_some() || app.celebration.is_some() || app.game.transient();
         let timeout = if active && dirty {
             Some(Duration::ZERO)
         } else if active && animating {
@@ -481,7 +516,8 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 .as_ref()
                 .is_some_and(|g| g.dirty.load(Ordering::Acquire))
                 || app.game.animation.is_some()
-                || app.celebration.is_some())
+                || app.celebration.is_some()
+                || app.game.transient())
         {
             app.frame();
         }
@@ -510,6 +546,8 @@ mod tests {
             menu: false,
             tutorial: None,
             custom: false,
+            feedback: None,
+            transition: 0.,
         }
     }
 

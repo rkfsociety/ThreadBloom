@@ -83,3 +83,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Run the updated local Android smoke on an optimized x86_64 build. Guided Bloom completed all 64 taps, and Leaf loss, undo and resume passed. The local APK used a debug certificate for emulator testing.
 - [x] Handle NativeActivity window and Destroy events directly through android-activity. The previous winit loop could hang on destruction and could not be recreated in the same process. Android 15 emulator smoke now covers a 360×640 resize, restoration to 720×1440, and Activity recreation. All 23 Android-target game tests passed.
 - [ ] Inspect release emulator screenshots and measure sustained frame pacing, memory and thermal behavior on physical low- and midrange devices. The 60 FPS target remains unverified on hardware.
+
+## 8. Gameplay feedback and motion
+
+- [x] Ease rigid spool travel, show a short movement trail, animate yarn winding and falling fibers, and simulate thread in equal screen-space units.
+- [x] Mark legal moves with gold for immediate winding and teal for waiting. Highlight scarce slots, show occupancy and explain rejected rack taps.
+- [x] Keep the completed embroidery visible on the result screen, show the thread count, and reveal the board on level changes. Existing rules and save format are unchanged.
+- [x] Add host tests for move hints and feedback expiry. Workspace fmt, tests and clippy, Android x86_64 clippy, and Python smoke tests pass locally.
+- [x] Extend the release emulator smoke to check Android ANR and crash events. Release publication remains gated on the signed APK smoke run.
+- [ ] Verify sustained frame pacing, memory and thermal behavior on physical devices. The 60 FPS target remains unverified on hardware.

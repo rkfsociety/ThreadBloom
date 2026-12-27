@@ -47,15 +47,17 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         color += vec3(0.12, 0.085, 0.045) * spec;
         if v.material.y > 0.8 { color += vec3(0.09, 0.065, 0.035); }
     } else {
-        let strand = v.material.y * 155. + n.x * 3.;
+        // The tint pattern carries the winding phase in its fractional part.
+        let strand = v.material.y * 155. + n.x * 3. + fract(v.pattern) * 6.2831853;
         let height = (v.material.y + 0.61) / 1.22;
         let coverage = 1. - smoothstep(v.fill, v.fill + 0.018, height);
         let bare = color * 0.48 + vec3(0.025);
         let yarn = color * (1.05 + 0.19 * cos(strand))
             + vec3(0.24, 0.20, 0.15) * spec + color * rim * 0.12;
         color = mix(bare, yarn, coverage);
-        let band = v.material.y * 5. + v.pattern * 0.5;
-        if abs(band - round(band)) < 0.16 && band > -0.5 && band < v.pattern + 0.5 {
+        let pattern = floor(v.pattern);
+        let band = v.material.y * 5. + pattern * 0.5;
+        if abs(band - round(band)) < 0.16 && band > -0.5 && band < pattern + 0.5 {
             color = mix(color, vec3(0.055), 0.58);
         }
     }

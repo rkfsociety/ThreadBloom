@@ -100,13 +100,15 @@ def screen(name):
     w = 720
     # Sample the shared interior of the compact tutorial, old tutorial
     # and result dialogs. A live board shows textured pixels here.
-    samples = [pixels[i:i+3] for y in range(368, 560, 4)
-               for x in range(150, 570, 4) for i in [4*(y*w+x)]]
-    return samples
+    return pixels
 
 
 def check(name, modal):
-    samples = screen(name)
+    pixels = screen(name)
+    # Result controls occupy the lower panel, leaving the embroidery visible.
+    ys = range(960, 1000, 4) if modal else range(368, 560, 4)
+    samples = [pixels[i:i+3] for y in ys for x in range(150, 570, 4)
+               for i in [4*(y*720+x)]]
     flat = max(samples.count(c) for c in set(samples)) / len(samples)
     print(name, flat, flush=True)
     if (flat > 0.85) != modal:
@@ -165,8 +167,22 @@ def play_bloom():
         print("Played", move+1, flush=True)
 
 
+def failure_events():
+    """Return timestamped ANR and crash events for this app only."""
+    log = adb("logcat", "-b", "events", "-d", "-v", "epoch").decode("utf-8", "replace")
+    return {line for line in log.splitlines()
+            if PACKAGE in line and ("am_anr" in line or "am_crash" in line)}
+
+
+def check_no_failures(baseline):
+    failures = failure_events() - baseline
+    if failures:
+        raise RuntimeError("Android reported ANR or crash: " + "\n".join(sorted(failures)))
+
+
 def main():
     OUT.mkdir(exist_ok=True)
+    baseline = failure_events()
     adb("shell", "wm", "size", "720x1440")
     adb("shell", "wm", "density", "280")
     machine = adb("shell", "getprop", "ro.product.cpu.abi").decode().strip()
@@ -205,13 +221,13 @@ def main():
         raise RuntimeError("Picture or locked spool changed the board")
     play_bloom()
     check("won", True)
-    tap(360, 735)
+    tap(360, 1073)
     check("leaf", False)
     # All five spools wait on the golden key at the left of the bottom row.
     for i in [1, 2, 3, 5, 6]:
         tap(round(14.4 + (i + 0.5) * 86.4), 887)
     check("lost", True)
-    tap(360, 735)
+    tap(360, 1073)
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(1)
@@ -236,6 +252,7 @@ def main():
         "-f", "0x10008000")
     time.sleep(4)
     check("recreated", False)
+    check_no_failures(baseline)
 
 
 if __name__ == "__main__":
