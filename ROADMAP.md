@@ -50,6 +50,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Older releases and version tags are removed only after successful publication.
 
 - [x] Add an Android emulator release gate for tutorial, blocked taps, win, loss, undo and resume. Inspect android-screens in the run for runtime evidence.
+- [x] Harden draft-release recovery in the release script: deterministic asset replacement, one repair pass on digest mismatch, refusal to modify published releases; five mocked gh CLI recovery tests added.
 
 ## 6. Next game iteration
 

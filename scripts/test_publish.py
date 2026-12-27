@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,6 +67,154 @@ class PublishTests(unittest.TestCase):
     def test_superseded_build_does_not_publish(self):
         calls = self.exercise(current=False)
         self.assertEqual(len(calls), 1)
+
+
+APK_BYTES = b"threadbloom-test-apk"
+GOOD_DIGEST = "sha256:" + hashlib.sha256(APK_BYTES).hexdigest()
+STALE_DIGEST = "sha256:" + hashlib.sha256(b"stale-bytes").hexdigest()
+
+
+class FakeGitHub:
+    """In-memory stand-in for the gh CLI: no network, no GitHub API access."""
+
+    # Single source of truth for the superseded-guard in publish_release.main:
+    # the mocked commits/main head and the tests' GITHUB_SHA must stay equal,
+    # otherwise main() early-returns with "Skipping superseded main commit".
+    HEAD_SHA = "abc"
+
+    def __init__(self):
+        self.calls = []
+        self.releases = {}  # tag -> {"draft": bool, "assets": [asset dicts]}
+        self.tags = {"v1.1.0", "v1.2.0"}
+        self.stale_upload = False
+        self._next_id = 0
+
+    def _add_asset(self, tag, path):
+        self._next_id += 1
+        digest = STALE_DIGEST if self.stale_upload else \
+            "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        self.releases[tag]["assets"].append(
+            {"id": self._next_id, "name": Path(path).name, "state": "uploaded", "digest": digest})
+
+    def __call__(self, *args, check=True):
+        args = tuple(args)
+        self.calls.append(tuple(args))
+        code, output = 0, ""
+        if args[:2] == ("gh", "api") and args[-2:] == ("-X", "DELETE"):
+            asset_id = int(args[2].rsplit("/", 1)[1])
+            for rel in self.releases.values():
+                rel["assets"] = [a for a in rel["assets"] if a["id"] != asset_id]
+        elif args[:2] == ("gh", "api") and "--paginate" in args:
+            output = json.dumps([[{"tag_name": tag, "draft": r["draft"], "assets": r["assets"]}
+                                  for tag, r in self.releases.items()]])
+        elif args[:2] == ("gh", "api") and args[2].endswith("/commits/main"):
+            output = self.HEAD_SHA + "\n"
+        elif args[:3] == ("gh", "release", "view"):
+            rel = self.releases.get(args[3])
+            if rel is None:
+                code = 1
+            else:
+                output = json.dumps({"isDraft": rel["draft"], "assets": rel["assets"]})
+        elif args[:3] == ("gh", "release", "create"):
+            tag = args[3]
+            files = args[args.index("--generate-notes") + 1:]
+            self.releases[tag] = {"draft": True, "assets": []}
+            for f in files:
+                self._add_asset(tag, f)
+        elif args[:3] == ("gh", "release", "upload"):
+            rest = args[4:]
+            files = tuple(rest[:-1]) if rest and rest[-1] == "--clobber" else tuple(rest)
+            rel = self.releases.setdefault(args[3], {"draft": True, "assets": []})
+            names = {Path(f).name for f in files}
+            rel["assets"] = [a for a in rel["assets"] if a["name"] not in names]
+            for f in files:
+                self._add_asset(args[3], f)
+        elif args[:3] == ("gh", "release", "edit") and "--draft=false" in args:
+            self.releases[args[3]]["draft"] = False
+        elif args[:3] == ("gh", "release", "delete"):
+            removed = self.releases.pop(args[3], None)
+            if removed is not None:
+                # Keep tag inventory consistent with the released state so a
+                # rerun sees the same tag set the real GitHub would report.
+                self.tags.discard(args[3])
+        elif args[:3] == ("git", "ls-remote", "--tags"):
+            output = "".join(f"1234 refs/tags/{t}\n" for t in sorted(self.tags))
+        if check and code != 0:
+            raise subprocess.CalledProcessError(code, args)
+        return SimpleNamespace(stdout=output, returncode=code)
+
+def deletes_of(calls):
+    """Asset DELETE invocations: gh api repos/.../releases/assets/<id> -X DELETE."""
+    return [c for c in calls if c[:2] == ("gh", "api") and c[-2:] == ("-X", "DELETE")]
+
+
+class DraftReleaseRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.gh = FakeGitHub()
+
+    def run_main(self, apk=APK_BYTES):
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                source = Path("artifacts/android-apk/ThreadBloom.apk")
+                source.parent.mkdir(parents=True)
+                source.write_bytes(apk)
+                env = {"GH_REPO": "test/repo", "GITHUB_SHA": FakeGitHub.HEAD_SHA,
+                       "RELEASE_VERSION": "1.2.0", "SIGNING_MODE": "production"}
+                with patch.dict(os.environ, env), patch.object(publish_release, "run", self.gh):
+                    publish_release.main()
+            finally:
+                os.chdir(cwd)
+
+    def test_empty_state_publishes_single_verified_apk(self):
+        self.run_main()
+        rel = self.gh.releases["v1.2.0"]
+        self.assertFalse(rel["draft"])
+        self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
+        self.assertEqual(rel["assets"][0]["digest"], GOOD_DIGEST)
+
+    def test_existing_draft_stray_assets_are_replaced(self):
+        self.gh.releases["v1.2.0"] = {"draft": True, "assets": [
+            {"id": 11, "name": "ThreadBloom.apk", "state": "uploaded", "digest": STALE_DIGEST},
+            {"id": 12, "name": "stray.zip", "state": "uploaded", "digest": STALE_DIGEST}]}
+        self.run_main()
+        self.assertEqual(len(deletes_of(self.gh.calls)), 2)
+        rel = self.gh.releases["v1.2.0"]
+        self.assertFalse(rel["draft"])
+        self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
+        self.assertEqual(rel["assets"][0]["digest"], GOOD_DIGEST)
+
+    def test_digest_mismatch_is_reported_after_one_repair_pass(self):
+        self.gh.stale_upload = True
+        with self.assertRaisesRegex(RuntimeError, "digest mismatch"):
+            self.run_main()
+        # The repair pass ran (assets deleted and re-uploaded), but verification refused.
+        self.assertTrue(deletes_of(self.gh.calls))
+        self.assertFalse(any(c[:3] == ("gh", "release", "delete") for c in self.gh.calls))
+        self.assertFalse(any(c[:3] == ("gh", "release", "edit") for c in self.gh.calls))
+
+    def test_rerun_is_idempotent(self):
+        # Start from an existing empty draft so the first run takes the upload path.
+        self.gh.releases["v1.2.0"] = {"draft": True, "assets": []}
+        # Seed an old published release so the post-publication cleanup path runs.
+        self.gh.releases["v1.1.0"] = {"draft": False, "assets": [
+            {"id": 5, "name": "ThreadBloom-1.1.0.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
+        self.run_main()
+        self.run_main()  # second run must succeed without touching the good release
+        rel = self.gh.releases["v1.2.0"]
+        self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
+        releases_deleted = [c for c in self.gh.calls if c[:3] == ("gh", "release", "delete")]
+        self.assertEqual(releases_deleted, [("gh", "release", "delete", "v1.1.0", "--yes")])
+        uploads = [c for c in self.gh.calls if c[:3] == ("gh", "release", "upload")]
+        self.assertEqual(len(uploads), 1)
+
+    def test_published_release_with_bad_content_refuses_to_change(self):
+        self.gh.releases["v1.2.0"] = {"draft": False, "assets": [
+            {"id": 21, "name": "ThreadBloom.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
+        with self.assertRaisesRegex(RuntimeError, "already published"):
+            self.run_main()
+        self.assertEqual(deletes_of(self.gh.calls), [])
 
 
 if __name__ == "__main__":

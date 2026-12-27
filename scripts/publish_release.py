@@ -48,28 +48,56 @@ def main():
         raise ValueError("Unknown signing mode")
     note = "Signed with the configured release key."
     digest = "sha256:" + hashlib.sha256(apk.read_bytes()).hexdigest()
-    existing = run("gh", "release", "view", tag, "--json", "isDraft", check=False)
-    if existing.returncode == 0:
-        if json.loads(existing.stdout)["isDraft"]:
-            run("gh", "release", "upload", tag, *files, "--clobber")
-    else:
-        run("gh", "release", "create", tag, "--target", sha, "--draft", "--title",
-            f"ThreadBloom {tag}", "--notes", note, "--generate-notes", *files)
+
+    def ensure_assets():
+        """Deterministically make the draft hold exactly the freshly built APK set."""
+        existing = run("gh", "release", "view", tag, "--json", "isDraft,assets", check=False)
+        if existing.returncode != 0:
+            run("gh", "release", "create", tag, "--target", sha, "--draft", "--title",
+                f"ThreadBloom {tag}", "--notes", note, "--generate-notes", *files)
+            return
+        info = json.loads(existing.stdout)
+        assets = info.get("assets", [])
+        already_good = (len(assets) == 1 and assets[0]["name"] == name
+                        and assets[0].get("digest") in (None, digest))
+        if already_good:
+            # A previous run already left exactly the verified APK; stay idempotent.
+            return
+        if not info["isDraft"]:
+            raise RuntimeError(
+                f"Release {tag} is already published and does not match the verified APK; "
+                "refusing to modify a published release")
+        # Drop every pre-existing asset so reruns, stray files and stale
+        # uploads can never contaminate the release composition.
+        for asset in assets:
+            run("gh", "api", f"repos/{repo}/releases/assets/{asset['id']}", "-X", "DELETE")
+        run("gh", "release", "upload", tag, *files, "--clobber")
 
     def verify():
         pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
         matches = [item for page in pages for item in page if item["tag_name"] == tag]
         if len(matches) != 1:
-            raise RuntimeError("Release not found or ambiguous")
+            raise RuntimeError(f"Expected exactly one release {tag}, found {len(matches)}")
         data = matches[0]
         uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded"}
         if uploaded != {name} or len(data["assets"]) != 1:
-            raise RuntimeError("Release must contain exactly one verified APK")
-        if data["assets"][0].get("digest") != digest:
-            raise RuntimeError("Uploaded APK digest mismatch")
+            found = ", ".join(sorted(a["name"] for a in data["assets"])) or "nothing"
+            raise RuntimeError(
+                f"Release {tag} must contain exactly one verified APK; found: {found}")
+        remote = data["assets"][0].get("digest")
+        if remote != digest:
+            raise RuntimeError(
+                f"Uploaded APK digest mismatch for {tag}: local {digest}, remote {remote}")
         return data
 
-    data = verify()
+    ensure_assets()
+    try:
+        data = verify()
+    except RuntimeError as exc:
+        # One deterministic repair pass rebuilding the asset set from the local APK.
+        print(f"Repairing draft {tag}: {exc}")
+        ensure_assets()
+        data = verify()
     if data["draft"]:
         run("gh", "release", "edit", tag, "--draft=false", "--latest")
     if verify()["draft"]:
