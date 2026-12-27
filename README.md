@@ -40,4 +40,12 @@ Open /web/editor.html when serving the repository locally. The editor imports an
 
 For a debug installation, a validated custom level can be copied into the app's internal data directory as custom-level.json using adb and run-as. Remove that file to return to the bundled levels on the next launch. See android/README.md.
 
+## Automatic releases
+
+Every successful build of main publishes an Android release. The first version is 0.1.0. Subsequent versions follow Conventional Commits: `feat:` increments minor, `!` or `BREAKING CHANGE:` increments major, and other changes increment patch. A manual workflow run can select an increment. Rebuilding the same tagged commit reuses its version.
+
+The workflow sets Android versionName from the release version and versionCode from the GitHub Actions run number plus 1000. Local builds default to 0.1.0 and 1 and accept `THREADBLOOM_VERSION` and `THREADBLOOM_VERSION_CODE` environment overrides.
+
+After a new release is published and both APKs are verified, older stable version releases and their tags are deleted. Other tags are preserved. The debug APK is installable. The release APK requires signing secrets for installation as a production build. See [Android signing](android/README.md).
+
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.

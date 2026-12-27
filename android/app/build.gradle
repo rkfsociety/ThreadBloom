@@ -7,8 +7,8 @@ android {
         applicationId 'io.github.rkfsociety.threadbloom'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode(Integer.parseInt(System.getenv('THREADBLOOM_VERSION_CODE') ?: '1'))
+        versionName(System.getenv('THREADBLOOM_VERSION') ?: '0.1.0')
     }
     if (signingStore) {
         signingConfigs {
