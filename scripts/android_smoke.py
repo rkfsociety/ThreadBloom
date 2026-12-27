@@ -159,6 +159,27 @@ def start():
         tap((x1+x2)//2, (y1+y2)//2)
 
 
+def tap_and_settle(x, y, timeout=30):
+    """Wait for a changed frame to remain stable through the flight animation."""
+    before = capture()[120*2880:1390*2880]
+    tap(x, y, 0.3)
+    deadline = time.monotonic() + timeout
+    last = None
+    stable_since = None
+    while time.monotonic() < deadline:
+        frame = capture()[120*2880:1390*2880]
+        now = time.monotonic()
+        if frame != before and frame == last:
+            if stable_since is not None and now - stable_since >= 2:
+                return
+        else:
+            stable_since = now
+        last = frame
+        time.sleep(0.5)
+    screen("tap-timeout")
+    raise RuntimeError(f"Tap at {x},{y} did not settle")
+
+
 def play_bloom():
     # The introductory rack has a certified row-major path. Wait for the
     # actual rendered surface to settle after each tap, excluding system bars.
@@ -245,7 +266,7 @@ def main():
     check("leaf", False)
     # All five spools wait on the golden key at the left of the bottom row.
     for i in [1, 2, 3, 5, 6]:
-        tap(round(14.4 + (i + 0.5) * 86.4), 887)
+        tap_and_settle(round(14.4 + (i + 0.5) * 86.4), 887)
     check("lost", True)
     tap(360, 1073)
     check("undo", False)
