@@ -123,5 +123,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Add image authoring, palette and queue controls, themes and difficulty labels to the offline editor. Add the CLI author command.
 - [x] Validate and solve all 12 bundled levels without boosters. The debug CLI completed validation and solving in 5.76 seconds on the development machine.
 - [x] Run workspace tests, formatting and Clippy, Android ARM64 Clippy, Python tests and editor syntax checks.
-- [ ] Review signed APK emulator screenshots at 360×640, 720×1440 and 1080×2400 after the release workflow.
+- [x] Review signed APK emulator screenshots at 360×640 and 720×1440. The full introductory level, undo and resume passed in [run 52168264308](https://github.com/rkfsociety/ThreadBloom/actions/runs/52168264308). The emulator clamps the requested 1080×2400 size to 1080×1920.
+- [ ] Verify the 1080×1920 screenshot and complete the release workflow.
 - [ ] Playtest the authored difficulty labels and wave progression. Measure sustained frame pacing, memory and thermal behavior on physical devices.

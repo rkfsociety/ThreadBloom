@@ -775,15 +775,28 @@ impl Gpu {
                 (false, false, true) => "УРОВНИ",
                 (false, false, false) => "LEVELS",
             };
-            for angle in if lost { [0.785, -0.785] } else { [0.65, -0.35] } {
+            let segments = if lost {
+                [
+                    ([-0.022, -0.022], [0.022, 0.022]),
+                    ([-0.022, 0.022], [0.022, -0.022]),
+                ]
+            } else {
+                [
+                    ([-0.028, 0.0], [-0.008, -0.018]),
+                    ([-0.008, -0.018], [0.030, 0.021]),
+                ]
+            };
+            for (a, b) in segments {
+                let dx: f32 = b[0] - a[0];
+                let dy: f32 = b[1] - a[1];
                 instances.push(Instance {
-                    position: [0., -0.23],
+                    position: [(a[0] + b[0]) * 0.5 / aspect, -0.23 + (a[1] + b[1]) * 0.5],
                     color: if lost {
                         [0.82, 0.42, 0.36, 1.]
                     } else {
                         [0.60, 0.83, 0.64, 1.]
                     },
-                    shape: [4., 0.028, aspect, angle],
+                    shape: [4., (dx * dx + dy * dy).sqrt() * 0.5, aspect, dy.atan2(dx)],
                 });
             }
             let reset = if russian { "СБРОС" } else { "RESET" };

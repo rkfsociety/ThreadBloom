@@ -296,10 +296,10 @@ def main():
         if len(set(small[::4096])) < 10:
             raise RuntimeError("Small surface did not render")
         (OUT / "small.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        adb("shell", "wm", "size", "1080x2400")
+        adb("shell", "wm", "size", "1080x1920")
         adb("shell", "wm", "density", "420")
         time.sleep(5)
-        capture(1080, 2400)
+        capture(1080, 1920)
         (OUT / "large.png").write_bytes(adb("exec-out", "screencap", "-p"))
     finally:
         adb("shell", "wm", "size", "720x1440")
