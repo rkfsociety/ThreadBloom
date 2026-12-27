@@ -350,6 +350,8 @@ pub fn generate_with_seed(design: &str, seed: u32) -> Result<Level, String> {
         queues: vec![],
         theme: String::new(),
         difficulty: String::new(),
+        parallel_winding: false,
+        witness: vec![],
         stitches,
         obstacles,
     };

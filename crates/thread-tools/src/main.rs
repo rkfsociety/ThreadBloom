@@ -99,6 +99,8 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
         queues: vec![],
         theme: String::new(),
         difficulty: String::new(),
+        parallel_winding: false,
+        witness: vec![],
         columns: size as usize,
         cell_size: 1. / size as f32,
         rack,
@@ -150,6 +152,13 @@ fn run(args: &[String]) -> Result<(), String> {
             let l = read_level(file)?;
             let path = solve_detailed(&l, 100_000)?.path.ok_or("no solution found within search budget")?;
             println!("{}", serde_json::to_string(&path).unwrap());
+        }
+        [cmd, file] if cmd == "profile" => {
+            let level = read_level(file)?;
+            let path = solve_detailed(&level, 100_000)?.path.ok_or("no verified solution")?;
+            let metrics = thread_core::trace_path(&level, &path)?;
+            println!("{}", serde_json::json!({"name":level.name,"difficulty":level.difficulty,
+                "threads":level.stitches.len(),"slots":level.slots,"metrics":metrics}));
         }
         [cmd, file, budget] if cmd == "analyze" => {
             let level = read_level(file)?;
@@ -243,6 +252,9 @@ mod tests {
         let dense = dense::author(path.to_str().unwrap(), 48, 2, 32, 5, "meadow", "easy").unwrap();
         assert_eq!(dense.stitches.len(), 2304);
         assert!(solve(&dense, 1000).is_some());
+        let large = dense::author(path.to_str().unwrap(), 128, 2, 128, 5, "dawn", "hard").unwrap();
+        assert_eq!(large.stitches.len(), 16384);
+        assert!(solve(&large, 1000).is_some());
         assert!(generate(path.to_str().unwrap(), 8, 3, 3).is_err());
         let uneven = generate(path.to_str().unwrap(), 8, 3, 8).unwrap();
         let mut state = thread_core::State::new(&uneven);

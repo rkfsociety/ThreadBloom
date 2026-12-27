@@ -1,7 +1,7 @@
 // Offline image authoring. Exported levels contain the resulting pixels and rack.
 export function makeImageLevel(image, options) {
     const {side, colors, capacity, slots, theme, difficulty} = options;
-    if (![48,64].includes(side) || !Number.isInteger(colors) || colors < 1 || colors > 6 ||
+    if (![48,64,96,128].includes(side) || !Number.isInteger(colors) || colors < 1 || colors > 6 ||
         !Number.isInteger(capacity) || capacity < 30 || side*side % capacity ||
         !Number.isInteger(slots) || slots < 5 || slots > 8)
         throw Error("Invalid resolution, color count, capacity or slots");
@@ -50,21 +50,29 @@ export function makeImageLevel(image, options) {
         let seed=attempt+1;
         const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
         const rows=Array(side).fill(side-1), remaining=amounts.map(n=>n/capacity);
-        const active=[], sequence=[];
+        const active=Array(slots).fill(null), sequence=[];
         let removed=0;
         while(removed<indices.length){
-            let match=-1, slot=-1;
-            for(let x=0;x<side;x++){
-                if(rows[x]<0) continue;
-                const i=rows[x]*side+x, j=active.findIndex(a=>a[0]===indices[i]);
-                if(j>=0&&(match<0||i<match)){match=i;slot=j}
-            }
-            if(match>=0){
-                rows[match%side]--;removed++;
-                if(++active[slot][1]===capacity) active.splice(slot,1);
+            const targets=[];
+            active.forEach((spool,slot)=>{
+                if(!spool) return;
+                let match=-1;
+                for(let x=0;x<side;x++){
+                    if(rows[x]<0) continue;
+                    const i=rows[x]*side+x;
+                    if(indices[i]===spool[0]&&!targets.some(([j])=>j===i)&&(match<0||i<match)) match=i;
+                }
+                if(match>=0) targets.push([match,slot]);
+            });
+            if(targets.length){
+                for(const [match,slot] of targets){
+                    rows[match%side]--;removed++;
+                    if(++active[slot][1]===capacity) active[slot]=null;
+                }
                 continue;
             }
-            if(active.length>=slots) break;
+            const slot=active.indexOf(null);
+            if(slot<0) break;
             const visible=palette.map(()=>0);
             rows.forEach((y,x)=>{if(y>=0) visible[indices[y*side+x]]++});
             let choice=-1, score=-Infinity;
@@ -72,7 +80,7 @@ export function makeImageLevel(image, options) {
                 if(n&&remaining[c]){const v=n+random()*(2+attempt%9);if(v>score){score=v;choice=c}}
             });
             if(choice<0) break;
-            remaining[choice]--;active.push([choice,0]);sequence.push(choice);
+            remaining[choice]--;active[slot]=[choice,0];sequence.push(choice);
         }
         if(removed===indices.length) order=sequence;
     }
@@ -80,6 +88,6 @@ export function makeImageLevel(image, options) {
     const rack=order.slice(0,64), queues=Array.from({length:64},()=>[]);
     order.slice(64).forEach((c,i)=>queues[i%10].push(c));
     return {name:"Image level", palette:palette.map(c=>(c[0]<<16)|(c[1]<<8)|c[2]),
-        cell_size:1/side,slots,columns:8,spool_capacity:capacity,theme,difficulty,
+        cell_size:1/side,slots,columns:8,spool_capacity:capacity,theme,difficulty,parallel_winding:true,
         rack,queues,stitches,obstacles:[]};
 }

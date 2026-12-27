@@ -9,6 +9,9 @@ count shown beside it. Undo and reset are available from the toolbar.
 
 The campaign contains 12 manually selected pictures with several pastel themes.
 New levels use equal-capacity spools of at least 30 threads and 5–8 slots.
+Short pictures contain 2,304–4,096 threads and 64–72 spools. Larger
+pictures contain 16,384 threads and 128 spools. The campaign moves through
+easy, medium, hard and nightmare pictures before returning to easy ones.
 The level picker preserves progress per level. Existing started runs retain
 their previous layouts. Imports are session-only.
 
@@ -22,7 +25,7 @@ app removes local progress.
 
 Long-press the launcher icon and choose **Import level** on a launcher that
 supports app shortcuts. Select a JSON file in the system picker. Imports are
-limited to 4 MiB, 4,096 pixels, six colors, 16 gates and 16 prerequisites per
+limited to 16 MiB, 16,384 pixels, six colors, 16 gates and 16 prerequisites per
 stitch or gate. The solver must find a solution within 4,096 expanded states.
 Use `thread-tools solve FILE` to verify a level before importing it.
 
@@ -52,21 +55,30 @@ the CLI. Difficulty is an author label and does not change picture resolution.
 
 ```sh
 cargo run -p thread-tools -- author picture.png level.json 64 6 32 6 meadow medium
+cargo run -p thread-tools -- author picture.png large.json 128 6 128 5 dawn hard
 cargo run -p thread-tools -- validate assets/levels/bloom.json
 cargo run -p thread-tools -- solve assets/levels/bloom.json
+cargo run -p thread-tools -- profile assets/levels/moonrise.json
 cargo run -p thread-tools -- analyze level.json 100000
 ```
 
 Solver output contains zero-based rack cell indices in tap order. Repeated
-indices extract the next spool from the same queue. A solution certifies one
+indices extract the next spool from the same queue. Authored witnesses are
+replayed by the solver before acceptance. The `profile` command reports opening
+waiting choices, whether the opening can jam, and pressure along the solution.
+A solution certifies one
 winning path without boosters. The older `generate` and `original` commands
 produce legacy layouts for maintaining earlier content.
 
-The dense campaign was converted from the original checked-in artwork with
-`scripts/prepare_campaign.py`. The source snapshots are in
-`assets/revision-1-levels`. Conversion expands each original pixel, balances
-colors to whole spools and constructs a verified rack order. Original
+The first dense campaign was converted with `scripts/prepare_campaign.py`
+from `assets/revision-1-levels`. The larger pictures and revised opening
+choices were authored with `scripts/prepare_detailed_campaign.py` from
+`assets/revision-2-levels`. This offline script requires Pillow, smooths
+artwork boundaries, draws picture-specific details, balances colors to whole
+spools and constructs a verified rack order. Neither script runs in the game. Original
 illustrations and their source generator are in `crates/thread-tools/src/original.rs`.
+After changing campaign art, run `python scripts/prepare_previews.py` to refresh
+the compact level-picker previews.
 Code and original level data use the MIT license.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md).

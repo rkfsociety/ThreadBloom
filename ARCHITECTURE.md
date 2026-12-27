@@ -46,14 +46,16 @@ color to cover the picture. Older levels compute quotas on activation.
 
 A tap reserves the first free slot. Each slot can wind an exposed bottom pixel
 in a distinct column. A completed pixel drops its column. The client records
-wind events in completion order; the solver uses deterministic forced winding
-between taps to certify a winning path. Empty artwork wins. Loss is evaluated
+wind events in completion order; the solver uses winding rounds in slot order
+for new levels. Optional authored witnesses are replayed before acceptance.
+Empty artwork wins. Loss is evaluated
 only after available winding has settled. Undo restores the state before a tap.
 
 The offline editor and the CLI author dense levels from images. The CLI
 validates and solves them before export. The bundled campaign uses original
-artwork converted from the snapshots in assets/revision-1-levels by
-scripts/prepare_campaign.py. The older original illustration generator remains
+artwork converted from snapshots in assets/revision-1-levels and
+assets/revision-2-levels by scripts/prepare_campaign.py and
+scripts/prepare_detailed_campaign.py. The older illustration generator remains
 available for maintaining legacy layouts.
 
 ## Delivery

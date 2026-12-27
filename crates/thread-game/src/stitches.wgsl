@@ -43,7 +43,9 @@ struct Vertex {
         let q = vec2(cell.x+0.13*cell.y, max(abs(cell.y)-0.25,0.)*1.22);
         let d = dot(q,q);
         let light = sqrt(max(0.,1.-d));
-        let twist = 0.045*sin(cell.x*22.+cell.y*9.) + 0.025*sin(cell.x*39.-cell.y*12.);
+        // Fade fine fibers below pixel size to avoid shimmering on dense art.
+        let detail = 1. - smoothstep(0.10, 0.65, fwidth(p.x) + fwidth(p.y));
+        let twist = detail * (0.065*sin(cell.x*22.+cell.y*9.) + 0.035*sin(cell.x*39.-cell.y*12.));
         c = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.12,0.10,0.075)*pow(light,4.);
         let band=p.x*3.4+in.pattern*0.5;
         if p.y < -0.78 && abs(band-round(band))<0.24 && band > -0.5 && band < in.pattern+0.5 {
@@ -55,6 +57,12 @@ struct Vertex {
         c *= 0.75 + 0.15 * cos((p.x + p.y) * 25.);
     } else if in.kind < 4.5 {
         c = c*(0.6+0.52*sqrt(max(0.,1.-p.y*p.y)))+vec3(0.13*max(0.,1.-abs(p.y-0.25)*2.));
+    } else if in.kind > 9.5 {
+        let d = length(p);
+        if d > 1. { discard; }
+        let ring = smoothstep(0.71, 0.85, d);
+        let grain = 0.06 * cos(atan2(p.y, p.x) * 32.);
+        c = mix(vec3(0.025,0.065,0.07), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
         c *= 0.94 + 0.12*p.y + 0.012*sin(p.x*190.)*sin(p.y*160.);
         // Small woven flower motifs along the outer edges.

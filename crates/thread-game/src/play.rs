@@ -651,7 +651,8 @@ mod tests {
             let mut state = State::new(&level);
             let mut animations = Animations::default();
             for cell in thread_core::solve(&level, 1000).unwrap() {
-                let animation = Animation::begin(&mut state, &level, cell).unwrap();
+                let animation = Animation::begin(&mut state, &level, cell)
+                    .unwrap_or_else(|| panic!("client rejected level {index}, cell {cell}"));
                 animations.insert(animation, level.slots);
                 for _ in 0..10000 {
                     animations.tick(&mut state, &level, 0.5, 1.);

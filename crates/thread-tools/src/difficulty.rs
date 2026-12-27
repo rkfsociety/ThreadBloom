@@ -62,7 +62,7 @@ mod tests {
     fn campaign_estimates_progress_without_decreasing() {
         let mut previous = 0;
         for index in 4..thread_core::LEVEL_COUNT {
-            let level = thread_core::builtin_level(index);
+            let level = thread_core::revision_two_level(index);
             let path = thread_core::solve(&level, 100_000).unwrap();
             let path_metrics = analyze_path(&level, &path).unwrap();
             let alternatives = thread_core::analyze_alternatives(&level, &path, 1000).unwrap();

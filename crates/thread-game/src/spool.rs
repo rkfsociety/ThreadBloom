@@ -38,17 +38,24 @@ impl Spools {
     }
     pub fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Self {
         // Each profile segment has its own normals for crisp wooden rims.
-        let profile: [(f32, f32); 10] = [
+        let profile: [(f32, f32); 17] = [
             (0., -0.85),
-            (0.72, -0.85),
-            (0.72, -0.66),
-            (0.48, -0.61),
-            (0.48, 0.61),
-            (0.72, 0.66),
-            (0.72, 0.85),
+            (0.60, -0.85),
+            (0.70, -0.82),
+            (0.74, -0.76),
+            (0.74, -0.68),
+            (0.70, -0.64),
+            (0.49, -0.60),
+            (0.49, 0.60),
+            (0.70, 0.64),
+            (0.74, 0.68),
+            (0.74, 0.76),
+            (0.70, 0.82),
+            (0.60, 0.85),
             (0.3, 0.85),
-            (0.3, 0.60),
-            (0., 0.60),
+            (0.26, 0.80),
+            (0.26, 0.61),
+            (0., 0.61),
         ];
         let mut vertices = Vec::new();
         let mut mesh_range = |sides: usize| {
@@ -67,9 +74,9 @@ impl Spools {
                             position: [r * cos, y, r * sin],
                             normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
                             material: [
-                                if i == 3 {
+                                if i == 6 {
                                     1.
-                                } else if i >= 7 {
+                                } else if i >= 13 {
                                     2.
                                 } else {
                                     0.

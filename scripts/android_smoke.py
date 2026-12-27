@@ -99,6 +99,99 @@ def screen(name):
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
     return capture()
 
+def picker_node(labels, timeout=30):
+    """Find a visible system picker control by its text or description."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            adb("shell", "uiautomator", "dump", "/sdcard/threadbloom-picker.xml")
+            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/threadbloom-picker.xml"))
+            for node in root.iter("node"):
+                if any(node.get(key, "") in labels for key in ("text", "content-desc")):
+                    bounds = re.findall(r"\d+", node.get("bounds", ""))
+                    if len(bounds) == 4:
+                        x1,y1,x2,y2 = map(int, bounds)
+                        if x2 > x1 and y2 > y1:
+                            return (x1+x2)//2, (y1+y2)//2
+        except (ET.ParseError, subprocess.CalledProcessError):
+            pass
+        time.sleep(1)
+    return None
+
+
+def smoke_dense_import():
+    """Exercise the actual signed client with a 128×128 authored picture."""
+    name = "ThreadBloomDenseSmoke.json"
+    remote = "/sdcard/Download/" + name
+    adb("push", "assets/levels/butterfly.json", remote)
+    try:
+        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+            "-d", "file://" + remote)
+        adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ImportActivity")
+        # The file may appear in Recents immediately after the push.
+        point = picker_node({name}, timeout=5)
+        if point is None:
+            roots = picker_node({"Show roots", "Show roots and locations"}, timeout=10)
+            if roots is None:
+                raise RuntimeError("Cannot locate the document picker roots")
+            tap(*roots)
+            downloads = picker_node({"Downloads"}, timeout=10)
+            if downloads is None:
+                raise RuntimeError("Cannot locate Downloads in the picker")
+            tap(*downloads)
+            point = picker_node({name}, timeout=8)
+            if point is None:
+                # Files pushed over adb may not yet be indexed by Downloads.
+                roots = picker_node({"Show roots", "Show roots and locations"}, timeout=10)
+                if roots is not None:
+                    tap(*roots)
+                    model = adb("shell", "getprop", "ro.product.model").decode().strip()
+                    storage = picker_node({model, "Internal storage", "This device"}, timeout=8)
+                    if storage is not None:
+                        tap(*storage)
+                        folder = picker_node({"Download", "Downloads"}, timeout=8)
+                        if folder is not None:
+                            tap(*folder)
+                            point = picker_node({name}, timeout=10)
+        if point is None:
+            raise RuntimeError("Dense smoke document is missing from the picker")
+        tap(*point, delay=1)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            activities = adb("shell", "dumpsys", "activity", "activities")
+            if any(b"topResumedActivity" in line and (PACKAGE + "/.BloomActivity").encode() in line
+                   for line in activities.splitlines()):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Dense import did not return to the game")
+        time.sleep(5)
+        screen("dense-128")
+        try:
+            for width, height, density, label in [
+                (360, 640, 140, "dense-small"),
+                (1080, 1920, 420, "dense-large"),
+            ]:
+                adb("shell", "wm", "size", f"{width}x{height}")
+                adb("shell", "wm", "density", str(density))
+                time.sleep(5)
+                capture(width, height)
+                (OUT / f"{label}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        finally:
+            adb("shell", "wm", "size", "720x1440")
+            adb("shell", "wm", "density", "280")
+            time.sleep(5)
+        for cell in (0, 1, 2):
+            tap(round(14.4 + (cell + 0.5) * 86.4), 891, 0)
+        time.sleep(4)
+        screen("dense-128-parallel")
+        memory = adb("shell", "dumpsys", "meminfo", PACKAGE).decode("utf-8", "replace")
+        print("Dense picture memory:", " | ".join(
+            line.strip() for line in memory.splitlines()
+            if "TOTAL PSS" in line or "TOTAL:" in line), flush=True)
+    finally:
+        adb("shell", "rm", "-f", remote, "/sdcard/threadbloom-picker.xml")
+
 
 def check(name, modal):
     pixels = screen(name)
@@ -325,6 +418,7 @@ def main():
     tap(86, 1289)
     screen("levels-page-return")
     tap(360, 1289)
+    smoke_dense_import()
     check_no_failures(baseline)
 
 

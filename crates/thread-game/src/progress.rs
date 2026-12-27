@@ -25,6 +25,7 @@ pub struct Progress {
     pub legacy_levels: BTreeSet<usize>,
     /// Started runs from the preceding campaign revision.
     pub revision_one: BTreeSet<usize>,
+    pub revision_two: BTreeSet<usize>,
     pub layout_revision: u32,
     /// Ordered input and completed winding events for concurrent runs.
     pub actions: Option<Vec<Action>>,
@@ -36,6 +37,8 @@ impl Progress {
             thread_core::legacy_builtin_level(index)
         } else if self.revision_one.contains(&index) {
             thread_core::revision_one_level(index)
+        } else if self.revision_two.contains(&index) {
+            thread_core::revision_two_level(index)
         } else {
             thread_core::builtin_level(index)
         }
@@ -61,7 +64,8 @@ impl Default for Progress {
             completed: BTreeSet::new(),
             legacy_levels: BTreeSet::new(),
             revision_one: BTreeSet::new(),
-            layout_revision: 2,
+            revision_two: BTreeSet::new(),
+            layout_revision: 3,
             actions: None,
             saved_actions: BTreeMap::new(),
         }
@@ -92,20 +96,31 @@ pub fn actions_from_moves(level: &Level, moves: &[usize]) -> Option<Vec<Action>>
     for &i in moves {
         state.activate(level, i).ok()?;
         actions.push(Action::Tap(i));
-        while let Some((i, slot)) = state.wind(level) {
-            actions.push(Action::Wind(i, slot));
+        if level.parallel_winding {
+            loop {
+                let targets = state.wind_round(level);
+                if targets.is_empty() {
+                    break;
+                }
+                actions.extend(targets.into_iter().map(|(i, slot)| Action::Wind(i, slot)));
+            }
+        } else {
+            while let Some((i, slot)) = state.wind(level) {
+                actions.push(Action::Wind(i, slot));
+            }
         }
     }
     Some(actions)
 }
 
 pub fn restore(level: &Level, progress: &mut Progress) -> (State, Vec<State>) {
-    let actions = progress
-        .actions
-        .take()
-        .filter(|a| replay_actions(level, a).is_some())
-        .or_else(|| actions_from_moves(level, &progress.moves));
-    if let Some(actions) = actions {
+    if let Some(actions) = progress.actions.take() {
+        if let Some(result) = replay_actions(level, &actions) {
+            progress.actions = Some(actions);
+            return result;
+        }
+    }
+    if let Some(actions) = actions_from_moves(level, &progress.moves) {
         let result = replay_actions(level, &actions).unwrap();
         progress.actions = Some(actions);
         result
@@ -160,8 +175,26 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
             .extend(progress.saved_moves.iter().filter_map(|(&i, moves)| {
                 (!moves.is_empty() && !progress.legacy_levels.contains(&i)).then_some(i)
             }));
+    } else if progress.layout_revision == 2 {
+        let current = progress.current;
+        if !progress.moves.is_empty()
+            && thread_core::has_revision_two_layout(current)
+            && !progress.legacy_levels.contains(&current)
+            && !progress.revision_one.contains(&current)
+        {
+            progress.revision_two.insert(current);
+        }
+        progress
+            .revision_two
+            .extend(progress.saved_moves.iter().filter_map(|(&i, moves)| {
+                (!moves.is_empty()
+                    && thread_core::has_revision_two_layout(i)
+                    && !progress.legacy_levels.contains(&i)
+                    && !progress.revision_one.contains(&i))
+                .then_some(i)
+            }));
     }
-    progress.layout_revision = 2;
+    progress.layout_revision = 3;
     progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
     progress.current = progress.current.min(progress.unlocked - 1);
     if legacy {
@@ -229,6 +262,7 @@ mod tests {
                 completed: BTreeSet::new(),
                 legacy_levels: BTreeSet::new(),
                 revision_one: BTreeSet::new(),
+                revision_two: BTreeSet::new(),
                 layout_revision: 1,
                 actions: None,
                 saved_actions: BTreeMap::new(),
@@ -276,6 +310,32 @@ mod tests {
         assert_eq!(reloaded.legacy_levels, progress.legacy_levels);
         assert!(replay(&reloaded.level(4), &reloaded.moves).is_some());
         assert_eq!(reloaded.level(5).rack, thread_core::builtin_level(5).rack);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dense_revision_preserves_in_flight_v2_actions() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("threadbloom-v2-{nonce}"));
+        std::fs::create_dir(&dir).unwrap();
+        let old = thread_core::revision_two_level(4);
+        let mut state = State::new(&old);
+        state.activate(&old, 0).unwrap();
+        let (i, slot) = state.wind(&old).unwrap();
+        let actions = vec![Action::Tap(0), Action::Wind(i, slot)];
+        let json = serde_json::json!({"current":4,"unlocked":5,"layout_revision":2,
+            "moves":[0],"actions":actions,"saved_moves":{"5":[0]}});
+        std::fs::write(dir.join("progress.json"), json.to_string()).unwrap();
+        let progress = load(&Some(dir.clone()));
+        assert_eq!(progress.revision_two, BTreeSet::from([4, 5]));
+        assert_eq!(progress.level(4).stitches.len(), 4096);
+        assert_eq!(thread_core::builtin_level(4).stitches.len(), 16384);
+        let (restored, _) =
+            replay_actions(&progress.level(4), progress.actions.as_ref().unwrap()).unwrap();
+        assert_eq!(restored, state);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

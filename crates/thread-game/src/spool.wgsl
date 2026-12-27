@@ -13,6 +13,7 @@ struct VertexOut {
     @location(0) normal: vec3<f32>,
     @location(1) tint: vec4<f32>,
     @location(2) material: vec2<f32>,
+    @location(5) local: vec3<f32>,
 };
 fn rotate(p: vec3<f32>) -> vec3<f32> {
     let a = -0.61;
@@ -34,6 +35,7 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     out.pattern = v.shape.x;
     out.fill = v.shape.w;
     out.material = v.material;
+    out.local = v.position;
     return out;
 }
 @fragment fn fragment(v: VertexOut) -> @location(0) vec4<f32> {
@@ -47,17 +49,20 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         color *= 0.22;
     } else if v.material.x < 0.5 {
         // Fine concentric grain on the wooden flanges.
-        let grain = sin(v.material.y * 115. + n.x * 2.);
+        let radius = length(v.local.xz);
+        let grain = sin(radius * 115. + sin(v.local.x * 19.) * 1.4);
         color = mix(color, vec3(0.82, 0.52, 0.27), 0.16) * (0.95 + 0.05 * grain);
         color += vec3(0.12, 0.085, 0.045) * spec;
         if v.material.y > 0.8 { color += vec3(0.09, 0.065, 0.035); }
     } else {
         // The tint pattern carries the winding phase in its fractional part.
-        let strand = v.material.y * 155. + n.x * 3. + fract(v.pattern) * 6.2831853;
+        let angle = atan2(v.local.z, v.local.x);
+        let strand = v.material.y * 155. - angle * 1.7;
+        let detail = 1. - smoothstep(0.7, 3.0, fwidth(strand));
         let height = (v.material.y + 0.61) / 1.22;
         let coverage = 1. - smoothstep(v.fill, v.fill + 0.018, height);
         let bare = color * 0.48 + vec3(0.025);
-        let yarn = color * (1.05 + 0.19 * cos(strand))
+        let yarn = color * (1.05 + 0.22 * cos(strand) * detail)
             + vec3(0.24, 0.20, 0.15) * spec + color * rim * 0.12;
         color = mix(bare, yarn, coverage);
     }

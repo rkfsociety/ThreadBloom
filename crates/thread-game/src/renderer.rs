@@ -64,6 +64,9 @@ pub(crate) struct Gpu {
     // per-frame reallocation on mobile GPUs. Cleared and refilled each frame.
     frame_instances: Vec<Instance>,
     spool_scratch: Vec<Instance>,
+    marker_level: usize,
+    marker_removed: Vec<bool>,
+    marker_cache: Arc<Vec<Option<play::BottomMarker>>>,
     pub(crate) quality: play::Quality,
     spools: spool::Spools,
     pub(crate) lost: Arc<AtomicBool>,
@@ -156,6 +159,9 @@ impl Gpu {
             capacity,
             frame_instances: Vec::with_capacity(capacity),
             spool_scratch: Vec::with_capacity(128),
+            marker_level: 0,
+            marker_removed: Vec::new(),
+            marker_cache: Arc::new(Vec::new()),
             quality: play::Quality::default(),
             spools,
             lost,
@@ -290,7 +296,13 @@ impl Gpu {
         let aspect = self.config.width as f32 / self.config.height as f32;
         // A column is ordered top to bottom. Only the column whose lowest
         // pixel was consumed interpolates from its old height.
-        let bottom_markers = play::bottom_markers(level, state);
+        let level_key = level.stitches.as_ptr() as usize;
+        if self.marker_level != level_key || self.marker_removed != state.removed {
+            self.marker_level = level_key;
+            self.marker_removed.clone_from(&state.removed);
+            self.marker_cache = Arc::new(play::bottom_markers(level, state));
+        }
+        let bottom_markers = Arc::clone(&self.marker_cache);
         let gates: Vec<_> = level
             .obstacles
             .iter()
@@ -394,6 +406,10 @@ impl Gpu {
         let colors = play::winding_colors(level, state);
         let (_, risk) = play::slot_risk(state);
         for i in 0..level.rack.len() {
+            let queued = level.rack_count(i) > 1;
+            if queued && state.extracted[i] >= level.rack_count(i) {
+                continue;
+            }
             let position = play::rack(level, i);
             let hint = play::move_hint(level, state, &colors, i);
             let unlocked = hint != play::MoveHint::Locked;
@@ -416,6 +432,14 @@ impl Gpu {
                 },
                 shape: [6., dx * 0.487, dy * 0.481, 0.],
             });
+            if queued {
+                // Recessed opening and woven rim distinguish a spool queue.
+                instances.push(Instance {
+                    position: [position[0], position[1] - dy * 0.24],
+                    color: [0.36, 0.57, 0.52, 1.],
+                    shape: [10., scale * 1.30 / aspect, scale * 0.48, 0.],
+                });
+            }
             if unlocked && !state.taken[i] && !modal {
                 // Gold marks immediate winding; teal marks a legal waiting spool.
                 let color = match hint {
@@ -628,7 +652,7 @@ impl Gpu {
                     ],
                 });
                 let r = 0.085_f32.min(0.22 * aspect);
-                for (j, &c) in previews()[i].iter().enumerate() {
+                for (j, &c) in previews()[i].colors.iter().enumerate() {
                     let mut color = rgb(c);
                     if i >= progress.unlocked {
                         for channel in &mut color[..3] {
@@ -687,9 +711,7 @@ impl Gpu {
                 } else {
                     progress.saved_moves.get(&i)
                 } {
-                    let fraction = (moves.len() as f32
-                        / thread_core::builtin_level(i).rack.len() as f32)
-                        .min(1.);
+                    let fraction = (moves.len() as f32 / previews()[i].spools as f32).min(1.);
                     if fraction > 0. {
                         instances.push(Instance {
                             position: [x - 0.30 + 0.30 * fraction, y + 0.125],
@@ -1016,33 +1038,20 @@ impl Gpu {
         std::mem::swap(&mut instances, &mut self.frame_instances);
     }
 }
-// Original 5x7 interface glyphs.
-fn previews() -> &'static [[u32; 64]; LEVEL_COUNT] {
-    static PREVIEWS: std::sync::OnceLock<[[u32; 64]; LEVEL_COUNT]> = std::sync::OnceLock::new();
+#[derive(serde::Deserialize)]
+struct Preview {
+    colors: Vec<u32>,
+    spools: usize,
+}
+fn previews() -> &'static [Preview] {
+    static PREVIEWS: std::sync::OnceLock<Vec<Preview>> = std::sync::OnceLock::new();
     PREVIEWS.get_or_init(|| {
-        std::array::from_fn(|i| {
-            let level = thread_core::builtin_level(i);
-            let mut sums = [[0u64; 4]; 64];
-            for stitch in &level.stitches {
-                let x = ((stitch.position[0] * 8.) as usize).min(7);
-                let y = ((stitch.position[1] * 8.) as usize).min(7);
-                let c = level.palette[stitch.color as usize];
-                let sum = &mut sums[y * 8 + x];
-                sum[0] += ((c >> 16) & 255) as u64;
-                sum[1] += ((c >> 8) & 255) as u64;
-                sum[2] += (c & 255) as u64;
-                sum[3] += 1;
-            }
-            sums.map(|s| {
-                if s[3] == 0 {
-                    return 0;
-                }
-                (((s[0] / s[3]) << 16) | ((s[1] / s[3]) << 8) | (s[2] / s[3])) as u32
-            })
-        })
+        serde_json::from_str(include_str!("../../../assets/level-previews.json"))
+            .expect("bundled level previews")
     })
 }
 
+// Original 5x7 interface glyphs.
 fn glyph(c: char) -> [u8; 7] {
     match c {
         '0' => [14, 17, 19, 21, 25, 17, 14],

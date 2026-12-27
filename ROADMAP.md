@@ -126,3 +126,13 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Review signed APK emulator screenshots at 360×640 and 720×1440. The full introductory level, undo and resume passed in [run 52168264308](https://github.com/rkfsociety/ThreadBloom/actions/runs/52168264308). The emulator clamps the requested 1080×2400 size to 1080×1920.
 - [x] Review the 1080×1920 screenshot. Signed APK smoke and publication passed in [run 52170194858](https://github.com/rkfsociety/ThreadBloom/actions/runs/52170194858). Release [v0.9.0](https://github.com/rkfsociety/ThreadBloom/releases/tag/v0.9.0) retains the prior releases.
 - [ ] Playtest the authored difficulty labels and wave progression. Measure sustained frame pacing, memory and thermal behavior on physical devices.
+
+## 12. Detailed campaign and measured opening risk
+
+- [x] Author seven 128×128 pictures with picture-specific details. Keep five short pictures at 48×48 or 64×64, with 64–72 spools.
+- [x] Add parallel winding rounds to the solver and replay authored witnesses. Preserve revision-two layouts and in-flight action logs.
+- [x] Place at least two waiting opening choices on medium levels, four on hard levels and five on the nightmare level. A test verifies the nightmare opening can jam and every level has a winning path.
+- [x] Add the CLI profile command, bounded search memory, compact picker previews and editor support for 96×96 and 128×128 pictures.
+- [x] Refine lathed spool rims, yarn shading, queue openings and stitch filtering.
+- [ ] Verify signed APK import, 128×128 screenshots and emulator memory in the release workflow.
+- [ ] Measure sustained frame pacing, thermal behavior and subjective difficulty on physical devices.

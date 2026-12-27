@@ -10,7 +10,7 @@ pub fn author(
     theme: &str,
     difficulty: &str,
 ) -> Result<Level, String> {
-    if ![48, 64].contains(&side)
+    if ![48, 64, 96, 128].contains(&side)
         || !(1..=6).contains(&colors)
         || capacity < 30
         || !(5..=8).contains(&slots)
@@ -101,6 +101,8 @@ pub fn author(
         queues: vec![],
         theme: theme.into(),
         difficulty: difficulty.into(),
+        parallel_winding: true,
+        witness: vec![],
         rack: vec![0; 64],
         stitches,
         obstacles: vec![],
@@ -112,7 +114,7 @@ pub fn author(
         let mut remaining: Vec<_> = counts.iter().map(|n| n / capacity as usize).collect();
         let mut order = Vec::new();
         loop {
-            while state.wind(&level).is_some() {}
+            while !state.wind_round(&level).is_empty() {}
             if state.won() {
                 witness = Some(order);
                 break;

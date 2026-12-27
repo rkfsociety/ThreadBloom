@@ -39,6 +39,12 @@ pub struct Level {
     /// Author-assigned campaign label. It does not change the artwork or rules.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub difficulty: String,
+    /// Wind each active slot once per round, reserving distinct columns.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parallel_winding: bool,
+    /// Optional authored tap order. The solver replays it before accepting it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub witness: Vec<usize>,
     pub stitches: Vec<Stitch>,
     #[serde(default)]
     pub obstacles: Vec<Obstacle>,
@@ -106,7 +112,7 @@ impl Level {
                 .queues
                 .iter()
                 .any(|q| q.len() > 9 || q.iter().any(|&c| c as usize >= self.palette.len()))
-            || !(2..=64).contains(&self.side())
+            || !(2..=128).contains(&self.side())
             || (self.side() as f32 * self.cell_size - 1.).abs() > 0.001
             || self.stitches.is_empty()
             || self.palette.iter().any(|&v| v > 0xffffff)
@@ -168,6 +174,20 @@ impl Level {
                 return Err(format!("invalid spool count for color {color}"));
             }
         }
+        if !self.witness.is_empty() {
+            let mut visits = vec![0usize; self.rack.len()];
+            for &cell in &self.witness {
+                let count = visits.get_mut(cell).ok_or("invalid witness cell")?;
+                *count += 1;
+            }
+            if visits
+                .iter()
+                .enumerate()
+                .any(|(i, &n)| n != self.rack_count(i))
+            {
+                return Err("witness must extract every spool exactly once".into());
+            }
+        }
         for obstacle in &self.obstacles {
             let r = &obstacle.rect;
             if obstacle.unlock_after.is_empty()
@@ -182,27 +202,49 @@ impl Level {
                 return Err("invalid obstacle rectangle".into());
             }
         }
-        let mut done = HashSet::new();
-        loop {
-            let before = done.len();
-            for (i, s) in self.stitches.iter().enumerate() {
-                if below[i].is_none_or(|id| done.contains(&id))
-                    && s.requires.iter().all(|id| done.contains(id))
-                    && self
-                        .obstacles
+        // Topologically sort gravity, explicit prerequisites and gate keys.
+        // This stays linear in the number of edges for dense pictures.
+        let index: HashMap<_, _> = self
+            .stitches
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id, i))
+            .collect();
+        let mut successors = vec![Vec::new(); self.stitches.len()];
+        let mut degree = vec![0usize; self.stitches.len()];
+        for (i, s) in self.stitches.iter().enumerate() {
+            let dependencies = below[i]
+                .into_iter()
+                .chain(s.requires.iter().copied())
+                .chain(
+                    self.obstacles
                         .iter()
                         .filter(|o| o.covers(s.position))
-                        .all(|o| o.unlock_after.iter().all(|id| done.contains(id)))
-                {
-                    done.insert(s.id);
+                        .flat_map(|o| o.unlock_after.iter().copied()),
+                );
+            for id in dependencies {
+                let &from = index
+                    .get(&id)
+                    .ok_or("missing dependency or dependency cycle")?;
+                successors[from].push(i);
+                degree[i] += 1;
+            }
+        }
+        let mut ready: Vec<_> = (0..degree.len()).filter(|&i| degree[i] == 0).collect();
+        let mut visited = 0;
+        while let Some(i) = ready.pop() {
+            visited += 1;
+            for &next in &successors[i] {
+                degree[next] -= 1;
+                if degree[next] == 0 {
+                    ready.push(next);
                 }
             }
-            if done.len() == self.stitches.len() {
-                return Ok(());
-            }
-            if before == done.len() {
-                return Err("missing dependency or dependency cycle".into());
-            }
+        }
+        if visited == self.stitches.len() {
+            Ok(())
+        } else {
+            Err("missing dependency or dependency cycle".into())
         }
     }
 
@@ -421,9 +463,38 @@ impl State {
         }
         true
     }
+    /// Select all targets from the same board snapshot, in slot order.
+    /// The client uses the same slot and file-order tie breaks.
+    pub fn wind_round(&mut self, level: &Level) -> Vec<(usize, usize)> {
+        let mut targets = Vec::new();
+        for (slot, spool) in self.slots.iter().enumerate() {
+            let Some(spool) = spool else { continue };
+            let target = self
+                .stacks
+                .iter()
+                .filter_map(|col| col.last().copied())
+                .filter(|&i| {
+                    level.stitches[i].color == spool.color
+                        && !targets.iter().any(|&(j, _)| i == j)
+                        && self.exposed(level, i)
+                })
+                .min();
+            if let Some(i) = target {
+                targets.push((i, slot));
+            }
+        }
+        for &(i, slot) in &targets {
+            assert!(self.wind_at(level, i, slot));
+        }
+        targets
+    }
     pub fn take(&mut self, level: &Level, i: usize) -> Result<(), &'static str> {
         self.activate(level, i)?;
-        while self.wind(level).is_some() {}
+        if level.parallel_winding {
+            while !self.wind_round(level).is_empty() {}
+        } else {
+            while self.wind(level).is_some() {}
+        }
         Ok(())
     }
 }
@@ -441,10 +512,30 @@ pub struct SearchReport {
     pub expanded: usize,
 }
 
+// Bound both the frontier and visited states on mobile. Search exhaustion is
+// reported as unknown, even when the caller supplied a larger node budget.
+fn search_state_limit(level: &Level) -> usize {
+    let bytes = level.stitches.len() * (std::mem::size_of::<usize>() + 1)
+        + level.rack.len() * (std::mem::size_of::<usize>() + 1)
+        + level.side() * std::mem::size_of::<Vec<usize>>()
+        + 4096;
+    (64 * 1024 * 1024 / bytes.max(1)).max(1)
+}
+
 /// Depth-first search favors moves that release a slot, then the most stitches.
 /// One edge is a rack tap plus all forced winding, identical to the client.
 pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, String> {
     level.validate()?;
+    if !level.witness.is_empty() && budget >= level.witness.len() {
+        let mut state = State::new(level);
+        if level.witness.iter().all(|&i| state.take(level, i).is_ok()) && state.won() {
+            return Ok(SearchReport {
+                status: SearchStatus::Solved,
+                path: Some(level.witness.clone()),
+                expanded: level.witness.len(),
+            });
+        }
+    }
     // Constructed levels often carry a simple row-major witness.
     let spool_count: usize = (0..level.rack.len()).map(|i| level.rack_count(i)).sum();
     if budget >= spool_count {
@@ -475,6 +566,7 @@ pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, Stri
     }
     let mut stack = vec![(State::new(level), vec![])];
     let mut seen = HashSet::new();
+    let state_limit = search_state_limit(level);
     while let Some((state, path)) = stack.pop() {
         if state.won() {
             return Ok(SearchReport {
@@ -498,6 +590,13 @@ pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, Stri
             for i in 0..level.rack.len() {
                 if !state.unlocked(level, i) {
                     continue;
+                }
+                if seen.len() + stack.len() + moves.len() + 1 >= state_limit {
+                    return Ok(SearchReport {
+                        status: SearchStatus::BudgetExceeded,
+                        path: None,
+                        expanded: seen.len(),
+                    });
                 }
                 let mut next = state.clone();
                 next.take(level, i)?;
@@ -564,7 +663,7 @@ pub fn analyze_alternatives(
             let mut stack = vec![next];
             let mut seen = HashSet::new();
             let mut outcome = SearchStatus::Unsolvable;
-            while let Some(current) = stack.pop() {
+            'search: while let Some(current) = stack.pop() {
                 if current.won() {
                     outcome = SearchStatus::Solved;
                     break;
@@ -580,6 +679,10 @@ pub fn analyze_alternatives(
                 result.expanded += 1;
                 for j in 0..level.rack.len() {
                     if current.unlocked(level, j) {
+                        if seen.len() + stack.len() + 1 >= search_state_limit(level) {
+                            outcome = SearchStatus::BudgetExceeded;
+                            break 'search;
+                        }
                         let mut child = current.clone();
                         child.take(level, j)?;
                         stack.push(child);
@@ -613,6 +716,70 @@ pub struct PathMetrics {
     pub immediate_dead_ends: usize,
     pub pressure_steps: usize,
     pub waiting_steps: usize,
+}
+
+/// Low-cost measurements along a certified path. No alternative search is run.
+#[derive(Debug, Serialize)]
+pub struct TraceMetrics {
+    pub taps: usize,
+    pub waiting_taps: usize,
+    pub pressure_steps: usize,
+    pub peak_settled_slots: usize,
+    pub legal_options: usize,
+    pub opening_waiting_spools: usize,
+    pub opening_can_jam: bool,
+}
+
+pub fn trace_path(level: &Level, path: &[usize]) -> Result<TraceMetrics, String> {
+    level.validate()?;
+    let mut state = State::new(level);
+    let initial = State::new(level);
+    let visible: HashSet<_> = initial
+        .stacks
+        .iter()
+        .filter_map(|col| col.last().copied())
+        .filter(|&i| initial.exposed(level, i))
+        .map(|i| level.stitches[i].color)
+        .collect();
+    let waiting: Vec<_> = (0..level.columns)
+        .filter(|&i| !visible.contains(&level.rack[i]))
+        .collect();
+    let mut opening = initial;
+    for &i in waiting.iter().take(level.slots) {
+        let _ = opening.take(level, i);
+    }
+    let mut trace = TraceMetrics {
+        taps: 0,
+        waiting_taps: 0,
+        pressure_steps: 0,
+        peak_settled_slots: 0,
+        legal_options: 0,
+        opening_waiting_spools: waiting.len(),
+        opening_can_jam: opening.lost(level),
+    };
+    for &cell in path {
+        if state.won() || state.lost(level) {
+            return Err("path continues after terminal state".into());
+        }
+        trace.legal_options += (0..level.rack.len())
+            .filter(|&i| state.unlocked(level, i))
+            .count();
+        state.activate(level, cell)?;
+        trace.taps += 1;
+        trace.waiting_taps += usize::from(state.pending(level).is_none());
+        if level.parallel_winding {
+            while !state.wind_round(level).is_empty() {}
+        } else {
+            while state.wind(level).is_some() {}
+        }
+        let occupied = state.slots.iter().flatten().count();
+        trace.peak_settled_slots = trace.peak_settled_slots.max(occupied);
+        trace.pressure_steps += usize::from(occupied + 1 >= level.slots);
+    }
+    if !state.won() {
+        return Err("path does not win".into());
+    }
+    Ok(trace)
 }
 
 pub fn analyze_path(level: &Level, path: &[usize]) -> Result<PathMetrics, String> {
@@ -768,6 +935,27 @@ pub fn revision_one_level(index: usize) -> Level {
     serde_json::from_str(source).expect("bundled level")
 }
 
+/// Layouts used by the first dense campaign.
+pub fn revision_two_level(index: usize) -> Level {
+    let source = match index {
+        3 => include_str!("../../../assets/revision-2-levels/butterfly.json"),
+        4 => include_str!("../../../assets/revision-2-levels/harbor.json"),
+        5 => include_str!("../../../assets/revision-2-levels/lantern.json"),
+        6 => include_str!("../../../assets/revision-2-levels/koi.json"),
+        7 => include_str!("../../../assets/revision-2-levels/garden.json"),
+        8 => include_str!("../../../assets/revision-2-levels/moonrise.json"),
+        11 => include_str!("../../../assets/revision-2-levels/orchid.json"),
+        9 => include_str!("../../../assets/revision-2-levels/mushroom.json"),
+        10 => include_str!("../../../assets/revision-2-levels/sailfish.json"),
+        _ => return builtin_level(index),
+    };
+    serde_json::from_str(source).expect("valid revision-two level")
+}
+
+pub fn has_revision_two_layout(index: usize) -> bool {
+    matches!(index, 3..=11)
+}
+
 /// Layouts used by saved runs created before the campaign rebalance.
 /// The first four levels were not changed and do not need a snapshot.
 pub fn legacy_builtin_level(index: usize) -> Level {
@@ -811,10 +999,50 @@ mod tests {
                 if level.rack_count(cell) > state.extracted[cell] {
                     assert!(state.unlocked(&level, cell));
                 }
-                while state.wind(&level).is_some() {}
+                if level.parallel_winding {
+                    while !state.wind_round(&level).is_empty() {}
+                } else {
+                    while state.wind(&level).is_some() {}
+                }
             }
             assert!(state.won());
             assert!(state.slots.iter().all(Option::is_none));
+        }
+    }
+    #[test]
+    fn campaign_has_short_relaxing_runs_and_verified_opening_risk() {
+        let expected = [
+            "easy",
+            "easy",
+            "easy",
+            "medium",
+            "medium",
+            "medium",
+            "hard",
+            "hard",
+            "nightmare",
+            "easy",
+            "easy",
+            "hard",
+        ];
+        for (index, &difficulty) in expected.iter().enumerate() {
+            let level = builtin_level(index);
+            assert_eq!(level.difficulty, difficulty);
+            let path = solve(&level, 1000).unwrap();
+            let trace = trace_path(&level, &path).unwrap();
+            match difficulty {
+                "easy" => {
+                    assert!(level.stitches.len() <= 4096);
+                    assert!(path.len() <= 72);
+                }
+                "medium" => assert!(trace.opening_waiting_spools >= 2),
+                "hard" => assert!(trace.opening_waiting_spools >= 4),
+                "nightmare" => {
+                    assert!(trace.opening_can_jam);
+                    assert!(trace.opening_waiting_spools >= level.slots);
+                }
+                _ => unreachable!(),
+            }
         }
     }
 
@@ -877,8 +1105,7 @@ mod tests {
             let mut state = State::new(&level);
             for i in path {
                 assert!(!state.lost(&level));
-                state.activate(&level, i).unwrap();
-                while state.wind(&level).is_some() {}
+                state.take(&level, i).unwrap();
             }
             assert!(state.won() && !state.lost(&level));
             assert!(state.slots.iter().all(Option::is_none));

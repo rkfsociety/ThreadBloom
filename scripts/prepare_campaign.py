@@ -115,8 +115,13 @@ def prepare(index, name):
     return level
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="directory for generated revision-one layouts")
+    output = parser.parse_args().output
+    output.mkdir(parents=True, exist_ok=True)
     for index,name in enumerate(NAMES):
         level = prepare(index,name)
-        path = ROOT / "assets/levels" / (name+".json")
+        path = output / (name+".json")
         path.write_text(json.dumps(level, separators=(",",":"))+"\n", encoding="utf-8")
         print(name, len(level["stitches"]), flush=True)

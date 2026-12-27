@@ -10,14 +10,14 @@
 <aside>
 <label><span data-i="name"></span> <input id="name"></label>
 <label><span data-i="slots"></span> <input id="slots" type="number" min="5" max="8"></label>
-<label><span data-i="capacity"></span> <input id="capacity" type="number" min="30" max="128"></label>
+<label><span data-i="capacity"></span> <input id="capacity" type="number" min="30" max="2048"></label>
 <label><span data-i="theme"></span> <select id="theme"><option>meadow</option><option>dawn</option><option>lavender</option><option>lagoon</option></select></label>
 <label><span data-i="difficulty"></span> <select id="difficulty"><option>easy</option><option>medium</option><option>hard</option><option>nightmare</option></select></label>
 <label><span data-i="queues"></span> <textarea id="queues" rows="3" placeholder='{"0":[1,2]}'></textarea></label>
 <label><span data-i="queuecell"></span> <input id="queuecell" type="number" min="0" value="0">
  <input id="queuecolors" placeholder="1, 2"><button id="setqueue" data-i="apply"></button></label>
 <label><span data-i="image"></span> <input id="image" type="file" accept="image/*"></label>
-<label><span data-i="resolution"></span> <select id="resolution"><option>48</option><option>64</option></select></label>
+<label><span data-i="resolution"></span> <select id="resolution"><option>48</option><option>64</option><option>96</option><option>128</option></select></label>
 <label><span data-i="colors"></span> <input id="colors" type="number" min="1" max="6" value="6"></label>
 <label><span data-i="patch"></span> <input type="number" step="any" min="0.015625" max="0.5" id="cell_size"></label>
 <label><span data-i="columns"></span> <input id="columns" type="number" min="8" max="16"></label>
@@ -42,6 +42,11 @@ let lang="ru",level,selected=null,mode="select",corner=null,demo;
 Object.assign(words.ru,{capacity:"Ёмкость катушки",theme:"Тема",difficulty:"Сложность",queues:"Очереди по ячейкам (JSON)",queuecell:"Ячейка и цвета очереди",apply:"Применить",replace:"Заменить цвет",image:"Создать из изображения",resolution:"Размер картины",colors:"Число цветов"});
 Object.assign(words.en,{capacity:"Spool capacity",theme:"Theme",difficulty:"Difficulty",queues:"Cell queues (JSON)",queuecell:"Cell and queue colors",apply:"Apply",replace:"Replace color",image:"Create from image",resolution:"Picture resolution",colors:"Color count"});
 const w=()=>words[lang], msg=s=>$("message").textContent=s;
+function invalidateWitness(){
+ if(!level)return;
+ delete level.witness;
+ if(level.spool_capacity!==undefined)level.parallel_winding=true;
+}
 const hex=c=>"#"+c.toString(16).padStart(6,"0");
 function sync(){
  for(const id of ["name","slots","columns"]) $(id).value=level[id];
@@ -87,20 +92,28 @@ function preview(){
   const b=document.createElement("button");
   b.style.padding="3px 0";b.textContent=c;b.style.background=hex(level.palette[c]??0);
   b.style.opacity=i<level.columns?1:0.55;b.style.textShadow="0 1px 3px black";
-  b.onclick=()=>{level.rack[i]=Number($("color").value);$("rack").value=level.rack.join(", ");preview()};
+  b.onclick=()=>{invalidateWitness();level.rack[i]=Number($("color").value);$("rack").value=level.rack.join(", ");preview()};
   return b;
  }));
 }
-$("cell_size").onchange=()=>{level.cell_size=Number($("cell_size").value);draw()};
+$("cell_size").onchange=()=>{invalidateWitness();level.cell_size=Number($("cell_size").value);draw()};
+$("resolution").onchange=()=>{
+ const side=Number($("resolution").value);
+ $("capacity").value=({48:32,64:32,96:64,128:128})[side];
+};
 for(const id of ["slots","capacity","theme","difficulty"]) $(id).onchange=()=>{
+ if(id==="slots"||id==="capacity")invalidateWitness();
  const key=id==="capacity"?"spool_capacity":id;
  level[key]=["slots","capacity"].includes(id)?Number($(id).value):$(id).value;
+ if(id==="capacity")level.parallel_winding=true;
 };
 $("queues").onchange=()=>{try{
+ invalidateWitness();
  const q=JSON.parse($("queues").value||"{}");
  level.queues=Array.from({length:level.rack.length},(_,i)=>q[i]||[]);
 }catch(e){msg(String(e))}};
 $("setqueue").onclick=()=>{try{
+ invalidateWitness();
  const i=Number($("queuecell").value), q=$("queuecolors").value.split(",").filter(v=>v.trim()).map(Number);
  if(!Number.isInteger(i)||i<0||i>=level.rack.length||q.length>9||q.some(c=>!Number.isInteger(c)||c<0||c>=level.palette.length))throw Error("queue");
  level.queues??=Array.from({length:level.rack.length},()=>[]);
@@ -113,8 +126,8 @@ $("image").onchange=async e=>{try{
  finally {image.close()}
  selected=null;sync();check();
 }catch(err){msg(String(err))}};
-$("columns").onchange=()=>{level.columns=Number($("columns").value);preview()};
-$("rack").onchange=()=>{level.rack=$("rack").value.split(",").filter(v=>v.trim()).map(Number);preview()};
+$("columns").onchange=()=>{invalidateWitness();level.columns=Number($("columns").value);preview()};
+$("rack").onchange=()=>{invalidateWitness();level.rack=$("rack").value.split(",").filter(v=>v.trim()).map(Number);preview()};
 function validate(l){
  if(!l||!Array.isArray(l.palette)||!l.palette.length||!Array.isArray(l.stitches)||!Number.isInteger(l.slots)||l.slots<5||l.slots>8)throw Error("level");
  const queues=l.queues||[];
@@ -134,7 +147,7 @@ function validate(l){
  for(const s of l.stitches)if(!Number.isInteger(s.id)||s.id<0||!Array.isArray(s.position)||s.position.length!==2||s.position.some(v=>!Number.isFinite(v)||v<0||v>1)||!Number.isInteger(s.color)||s.color<0||s.color>=l.palette.length||(s.length!==undefined&&s.length!==1)||(s.requires||[]).some(id=>!ids.has(id)))throw Error("stitch "+s.id);
  for(const o of l.obstacles||[]){const [x,y,a,b]=o.rect||[];if(![x,y,a,b].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||x+a>1||y+b>1||!o.unlock_after?.length||o.unlock_after.some(id=>!ids.has(id)))throw Error("gate")}
  const size=l.cell_size??0.1, side=Math.round(1/size);
- if(side<2||side>64||Math.abs(side*size-1)>0.001)throw Error("pixel size");
+ if(side<2||side>128||Math.abs(side*size-1)>0.001)throw Error("pixel size");
  const grid=Array.from({length:side},()=>new Map()),below=new Map();
  for(const s of l.stitches){
   const [x,y]=s.position.map(v=>Math.min(side-1,Math.floor(v*side)));
@@ -157,6 +170,7 @@ function check(){try{validate(level);msg(w().ok);return true}catch(e){msg(w().ba
 function keys(){return $("keys").value.split(",").filter(v=>v.trim()).map(v=>Number(v.trim()))}
 canvas.onpointerdown=e=>{
  if(!level)return;
+ if(mode!=="select")invalidateWitness();
  const r=canvas.getBoundingClientRect(),p=[Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))];
  const nearest=level.stitches.map(s=>[s,Math.hypot(s.position[0]-p[0],s.position[1]-p[1])]).sort((a,b)=>a[1]-b[1])[0];
  const hit=nearest&&nearest[1]<0.04?nearest[0]:null;
@@ -179,10 +193,10 @@ canvas.onpointerdown=e=>{
  }
  $("selected").textContent=selected??"—";draw();
 };
-$("remove").onclick=()=>{if(selected===null)return;
+$("remove").onclick=()=>{if(selected===null)return;invalidateWitness();
  if(level.stitches.some(s=>s.requires?.includes(selected))||(level.obstacles||[]).some(o=>o.unlock_after.includes(selected))){msg(w().bad+": referenced ID");return}
  level.stitches=level.stitches.filter(s=>s.id!==selected);selected=null;sync()};
-$("unlink").onclick=()=>{const s=level.stitches.find(s=>s.id===selected);if(s)s.requires=[];draw()};
+$("unlink").onclick=()=>{invalidateWitness();const s=level.stitches.find(s=>s.id===selected);if(s)s.requires=[];draw()};
 $("name").onchange=()=>level.name=$("name").value;
 $("addcolor").onclick=()=>{level.palette.push(parseInt($("newcolor").value.slice(1),16));sync()};
 $("replacecolor").onclick=()=>{level.palette[Number($("color").value)]=parseInt($("newcolor").value.slice(1),16);sync()};
