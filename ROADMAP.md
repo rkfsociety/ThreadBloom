@@ -64,9 +64,8 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Enlarge toolbar labels and match the band count on spools and stitches.
 - [x] Test campaign completion, replay and legacy save defaults.
 - [x] Unit-test host-independent thread-game logic: tutorial, undo, reset and level selection, vertex/instance strides, gamma rgb and bitmap glyphs. fmt, workspace tests and clippy pass; aarch64-linux-android compiles and passes clippy.
-- [ ] Execute the new thread-game tests on a run where their Android cfg is active; they cannot run on the host.
+- [x] Android 15 Pixel 7 emulator (x86_64, 1080×2400) ran the NDK-built thread-game test executable at 32de124. All 19 passed, including Android-only game, mesh and renderer tests.
 - Acceptance — imported invalid levels show a localized error and leave existing progress intact.
-- Verified: the unit-test commit covers exactly game.rs, spool.rs, renderer.rs and this file; working tree clean; the host run stays blocked by the Android cfg.
 
 ## Android launch verification
 
