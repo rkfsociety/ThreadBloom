@@ -35,6 +35,10 @@ pub(crate) struct Gpu {
     pipeline: wgpu::RenderPipeline,
     instances: wgpu::Buffer,
     capacity: usize,
+    // Per-frame instance scratch buffers reused across frames to avoid
+    // per-frame reallocation on mobile GPUs. Cleared and refilled each frame.
+    frame_instances: Vec<Instance>,
+    spool_scratch: Vec<Instance>,
     pub(crate) quality: play::Quality,
     spools: spool::Spools,
     pub(crate) lost: Arc<AtomicBool>,
@@ -116,6 +120,8 @@ impl Gpu {
             pipeline,
             instances,
             capacity,
+            frame_instances: Vec::with_capacity(capacity),
+            spool_scratch: Vec::with_capacity(128),
             quality: play::Quality::default(),
             spools,
             lost,
@@ -183,24 +189,24 @@ impl Gpu {
             tutorial,
             completion,
         } = scene;
+        let mut instances = std::mem::take(&mut self.frame_instances);
+        instances.clear();
         let (center, size) = self.layout();
-        let mut instances = vec![
-            Instance {
-                position: [0., 0.],
-                color: [0.64, 0.68, 1., 1.],
-                shape: [9., 1., 1., 0.],
-            },
-            Instance {
-                position: center,
-                color: [0.91, 0.44, 0.16, 1.],
-                shape: [8., size[0] * 1.075, size[1] * 1.075, 0.],
-            },
-            Instance {
-                position: center,
-                color: [0.063, 0.069, 0.14, 1.],
-                shape: [0., size[0], size[1], 0.],
-            },
-        ];
+        instances.push(Instance {
+            position: [0., 0.],
+            color: [0.64, 0.68, 1., 1.],
+            shape: [9., 1., 1., 0.],
+        });
+        instances.push(Instance {
+            position: center,
+            color: [0.91, 0.44, 0.16, 1.],
+            shape: [8., size[0] * 1.075, size[1] * 1.075, 0.],
+        });
+        instances.push(Instance {
+            position: center,
+            color: [0.063, 0.069, 0.14, 1.],
+            shape: [0., size[0], size[1], 0.],
+        });
         let radius = size[0] * level.cell_size;
         let aspect = self.config.width as f32 / self.config.height as f32;
         // A column is ordered top to bottom. Only the column whose lowest
@@ -256,7 +262,7 @@ impl Gpu {
         }
         let lost = animation.is_none() && state.lost(level);
         let modal = menu.is_some() || tutorial.is_some() || completion.is_some() || lost;
-        let mut spool_instances = Vec::with_capacity(level.rack.len() + level.slots);
+        self.spool_scratch.clear();
         let [dx, dy] = play::cell(level);
         let scale = (dy * 0.43).min(dx * aspect * 0.55);
         instances.push(Instance {
@@ -291,7 +297,7 @@ impl Gpu {
             if !unlocked {
                 color[3] = 0.43
             }
-            spool_instances.push(Instance {
+            self.spool_scratch.push(Instance {
                 position,
                 color,
                 shape: [
@@ -346,7 +352,7 @@ impl Gpu {
                 }
             }
             let color = rgb(level.palette[spool.color as usize]);
-            spool_instances.push(Instance {
+            self.spool_scratch.push(Instance {
                 position,
                 color,
                 shape: [
@@ -358,7 +364,7 @@ impl Gpu {
             });
         }
         if modal {
-            spool_instances.clear()
+            self.spool_scratch.clear()
         }
         let fraction =
             state.removed.iter().filter(|v| **v).count() as f32 / level.stitches.len() as f32;
@@ -535,15 +541,17 @@ impl Gpu {
             );
         }
         let spool_start = instances.len() as u32;
-        instances.extend(spool_instances);
+        instances.extend(self.spool_scratch.drain(..));
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                std::mem::swap(&mut instances, &mut self.frame_instances);
                 self.surface.configure(&self.device, &self.config);
                 self.window.request_redraw();
                 return;
             }
             Err(error) => {
+                std::mem::swap(&mut instances, &mut self.frame_instances);
                 eprintln!("Surface error: {error}");
                 return;
             }
@@ -614,6 +622,8 @@ impl Gpu {
         }
         self.queue.submit(Some(encoder.finish()));
         frame.present();
+        // Keep the grown buffer for the next frame instead of freeing it.
+        std::mem::swap(&mut instances, &mut self.frame_instances);
     }
 }
 // Original 5x7 interface glyphs.

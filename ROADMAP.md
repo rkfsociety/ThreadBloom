@@ -29,6 +29,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Shared lathed spool meshes with depth testing and fill indicators.
 - [x] Low-power adapter preference, column stacks and on-demand redraw.
 - [x] Surface reconfiguration and device-loss recovery.
+- [x] Reuse frame instance buffers in the thread-game renderer: frame_instances (initial capacity 1024) and spool_scratch (capacity 128) are taken, cleared and swapped back on every render() exit path, removing per-frame heap allocations. fmt/test/clippy green.
 - [ ] Measure frame pacing, memory and thermal behavior on low- and midrange devices.
 - [x] Switch between 24- and 12-sided meshes with frame-time hysteresis. Thresholds still need physical-device tuning.
 - Acceptance — document sustained frame times and memory on named devices and verify recovery after backgrounding.
