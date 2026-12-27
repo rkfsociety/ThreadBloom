@@ -119,15 +119,35 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
             stitches[i].requires.push(required);
         }
     }
-    // A slot per color guarantees that color allocation cannot deadlock.
-    Ok(Level {
+    // Each color is independent. A column carries at most four spools,
+    // with its final partial spool selected only after all full ones.
+    let mut counts = vec![0u32; palette.len()];
+    for stitch in &stitches {
+        counts[stitch.color as usize] += 1;
+    }
+    let spool_capacity = counts.iter().max().unwrap().div_ceil(4).max(2);
+    let mut rack = Vec::new();
+    for row in 0..4 {
+        for (i, &n) in counts.iter().enumerate() {
+            if n > row * spool_capacity {
+                rack.push(i as u32)
+            }
+        }
+    }
+    let level = Level {
         name: "Image level".into(),
         slots: palette.len(),
+        columns: palette.len(),
+        rack,
         palette,
-        spool_capacity: 8,
+        spool_capacity,
         stitches,
         obstacles: vec![],
-    })
+    };
+    solve_detailed(&level, 100_000)?
+        .path
+        .ok_or("could not certify rack")?;
+    Ok(level)
 }
 fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -135,7 +155,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, file] if cmd == "solve" => {
             let l = read_level(file)?;
             let path = solve_detailed(&l, 100_000)?.path.ok_or("no solution found within search budget")?;
-            println!("{}", serde_json::to_string(&path.iter().map(|&i| l.stitches[i].id).collect::<Vec<_>>()).unwrap());
+            println!("{}", serde_json::to_string(&path).unwrap());
         }
         [cmd, file, budget] if cmd == "analyze" => {
             let level = read_level(file)?;
@@ -145,8 +165,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 SearchStatus::Unsolvable => "unsolvable",
                 SearchStatus::BudgetExceeded => "budget_exceeded",
             };
-            let ids = report.path.map(|p| p.into_iter().map(|i| level.stitches[i].id).collect::<Vec<_>>());
-            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"stitch_ids":ids}));
+            let ids = report.path;
+            println!("{}", serde_json::json!({"status":status,"expanded":report.expanded,"rack_indices":ids}));
         }
         [cmd, input, output, size] if cmd == "generate" => {
             let size = number(size)?;
@@ -212,6 +232,6 @@ mod tests {
         assert!(level.stitches.iter().any(|s| !s.requires.is_empty()));
         fs::remove_file(path).unwrap();
         level.validate().unwrap();
-        assert_eq!(solve(&level, 1000).unwrap().len(), 64);
+        assert_eq!(solve(&level, 1000).unwrap().len(), 8);
     }
 }

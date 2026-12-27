@@ -11,13 +11,13 @@ Create and securely back up a release keystore. Keep the same key for all update
 - ANDROID_KEY_ALIAS
 - ANDROID_KEY_PASSWORD
 
-The first secret contains the base64-encoded keystore. CI removes the temporary keystore after building. If no secrets are configured, CI uses a temporary debug key and labels the release as development. A partial configuration fails the build.
+The first secret contains the base64-encoded keystore. CI removes the temporary keystore after building. Pull requests use a temporary debug key. Main builds require all four secrets. The Android emulator installs and exercises the signed build before release. Screenshots are retained in the android-screens workflow artifact.
 
 For a local signed release, set THREADBLOOM_KEYSTORE, THREADBLOOM_STORE_PASSWORD, THREADBLOOM_KEY_ALIAS and THREADBLOOM_KEY_PASSWORD before running gradle :app:assembleRelease in android. Set THREADBLOOM_VERSION and THREADBLOOM_VERSION_CODE to override local version defaults.
 
 ## Versioning
 
-Main builds use the latest stable version tag. Conventional feat commits increment minor, breaking changes increment major, and other changes increment patch. Android versionCode uses the Actions run number plus 1000. The release contains only ThreadBloom.apk. Old stable releases and tags are removed after the new APK is published and verified.
+Main builds use the latest stable version tag. Conventional feat commits increment minor, breaking changes increment major, and other changes increment patch. Android versionCode uses the Actions run number plus 1000. The release contains only ThreadBloom.apk. Old stable releases and tags are removed after the new APK is public and its SHA-256 digest matches the local artifact.
 
 ## Development levels
 

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import tempfile
@@ -23,7 +24,7 @@ class PublishTests(unittest.TestCase):
             elif args[:3] == ("gh", "release", "view"):
                 code = 1
             elif args[:3] == ("gh", "release", "create"):
-                release["assets"] = [{"name": "ThreadBloom.apk", "state": "uploaded"}] if valid else []
+                release["assets"] = [{"name": "ThreadBloom.apk", "state": "uploaded", "digest": "sha256:" + hashlib.sha256(b"test" if valid else b"wrong").hexdigest()}]
             elif args[:3] == ("gh", "release", "edit"):
                 release["draft"] = False
             elif args[:2] == ("gh", "api") and "--paginate" in args:

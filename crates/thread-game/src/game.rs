@@ -1,5 +1,6 @@
 //! ThreadBloom GPU client. The rules remain in thread-core.
 use crate::{
+    play::{self, Animation},
     progress,
     renderer::{Gpu, Scene},
     touch::TapTracker,
@@ -8,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{atomic::Ordering, Arc},
 };
-use thread_core::{builtin_level, Level, State, Thread, LEVEL_COUNT};
+use thread_core::{builtin_level, Level, State, LEVEL_COUNT};
 #[cfg(target_os = "android")]
 use winit::event_loop::EventLoop;
 use winit::{
@@ -19,13 +20,6 @@ use winit::{
     window::{Window, WindowId},
 };
 
-struct Animation {
-    thread: Thread,
-    color: u32,
-    elapsed: f32,
-    start: [f32; 2],
-    end: [f32; 2],
-}
 struct Game {
     level: Level,
     state: State,
@@ -59,7 +53,7 @@ impl Game {
         level.validate().expect("valid demo");
         let state = State::new(&level);
         let available = (0..level.stitches.len())
-            .map(|i| state.available(&level, i))
+            .map(|i| state.exposed(&level, i))
             .collect();
         let tutorial = if !progress.tutorial_done && !custom {
             Some(0)
@@ -91,7 +85,7 @@ impl Game {
                 self.progress.tutorial_done = true;
                 self.persist();
             }
-            self.title();
+            self.redraw();
         }
     }
     fn persist(&self) {
@@ -110,7 +104,7 @@ impl Game {
     }
     fn refresh_availability(&mut self) {
         self.available = (0..self.level.stitches.len())
-            .map(|i| self.state.available(&self.level, i))
+            .map(|i| self.state.exposed(&self.level, i))
             .collect();
     }
     fn reset(&mut self) {
@@ -119,31 +113,18 @@ impl Game {
         self.history.clear();
         self.menu = false;
         self.animation = None;
-        self.title();
+        self.redraw();
     }
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
             self.state = state;
             self.refresh_availability();
             self.animation = None;
-            self.title();
+            self.redraw();
         }
     }
-    fn title(&self) {
+    fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
-            let n = self.state.removed.iter().filter(|v| **v).count();
-            let text = if self.russian {
-                format!(
-                    "ThreadBloom · {n}/{} · R заново · L язык",
-                    self.level.stitches.len()
-                )
-            } else {
-                format!(
-                    "ThreadBloom · {n}/{} · R reset · L language",
-                    self.level.stitches.len()
-                )
-            };
-            gpu.window.set_title(&text);
             gpu.window.request_redraw();
         }
     }
@@ -153,7 +134,7 @@ impl Game {
             return;
         }
         let Some(gpu) = &self.gpu else { return };
-        let (center, size) = gpu.layout();
+
         let nx = 2. * p.x as f32 / gpu.config.width as f32 - 1.;
         let ny = 1. - 2. * p.y as f32 / gpu.config.height as f32;
         if ny > 0.82 {
@@ -163,10 +144,10 @@ impl Game {
                 self.russian = !self.russian;
                 self.progress.russian = self.russian;
                 self.persist();
-                self.title();
+                self.redraw();
             } else if nx > 0.0 {
                 self.menu = !self.menu;
-                self.title();
+                self.redraw();
             } else {
                 self.undo();
             }
@@ -175,8 +156,8 @@ impl Game {
         if self.menu {
             if nx.abs() < 0.45 {
                 for i in 0..LEVEL_COUNT {
-                    let y = 0.38 - i as f32 * 0.38;
-                    if (ny - y + 0.04).abs() < 0.15 {
+                    let y = 0.43 - i as f32 * 0.29;
+                    if (ny - y + 0.04).abs() < 0.14 {
                         self.select_level(i);
                         break;
                     }
@@ -193,7 +174,7 @@ impl Game {
                         self.select_level(self.progress.current + 1);
                     } else {
                         self.menu = true;
-                        self.title();
+                        self.redraw();
                     }
                 } else if (-0.52..-0.20).contains(&ny) {
                     self.reset();
@@ -201,42 +182,37 @@ impl Game {
             }
             return;
         }
-        let pos = [
-            ((nx - center[0]) / size[0] + 1.) / 2.,
-            (1. - (ny - center[1]) / size[1]) / 2.,
-        ];
-        // Use a density-aware radius while limiting overlap between nearby stitches.
-        let board_pixels = size[0] * gpu.config.width as f32;
-        let radius = (20. * gpu.window.scale_factor() as f32 / board_pixels).clamp(0.055, 0.10);
-        let selected = self
-            .level
-            .stitches
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !self.state.removed[*i])
-            .map(|(i, s)| (i, (s.position[0] - pos[0]).hypot(s.position[1] - pos[1])))
-            .filter(|(_, d)| *d < radius)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-            .filter(|&i| self.available[i]);
-        if let Some(i) = selected {
-            let s = &self.level.stitches[i];
-            let slot = self.state.slot_for(&self.level, s).unwrap_or(0);
-            let x = -0.75 + (slot as f32 + 0.5) * 1.5 / self.level.slots as f32;
-            let (center, size) = gpu.layout();
-            let end = [
-                ((x - center[0]) / size[0] + 1.) / 2.,
-                (1. - (-0.80 - center[1]) / size[1]) / 2.,
-            ];
-            self.animation = Some(Animation {
-                thread: Thread::new(s.position, end, 12),
-                color: self.level.palette[s.color as usize],
-                elapsed: 0.,
-                start: s.position,
-                end,
-            });
-            self.history.push(self.state.clone());
-            let _ = self.state.take(&self.level, i);
+        if self.animation.is_some() {
+            return;
+        }
+        if self.state.lost(&self.level) {
+            if nx.abs() < 0.55 {
+                if (-0.20..0.12).contains(&ny) {
+                    self.undo()
+                } else if (-0.52..-0.20).contains(&ny) {
+                    self.reset()
+                }
+            }
+            return;
+        }
+        if let Some(i) = play::hit(&self.level, nx, ny) {
+            let before = self.state.clone();
+            if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
+                self.history.push(before);
+                self.animation = Some(animation);
+                self.redraw();
+            }
+        }
+    }
+    fn tick(&mut self, dt: f32) {
+        let Some(gpu) = &self.gpu else { return };
+        let aspect = gpu.config.width as f32 / gpu.config.height as f32;
+        let Some(animation) = &mut self.animation else {
+            return;
+        };
+        let old_t = animation.t;
+        if animation.advance(&mut self.state, &self.level, aspect, dt) {
+            self.animation = None;
             self.refresh_availability();
             if self.state.won() && !self.custom {
                 self.progress.unlocked = self
@@ -245,7 +221,8 @@ impl Game {
                     .max((self.progress.current + 2).min(LEVEL_COUNT));
                 self.persist();
             }
-            self.title();
+        } else if animation.t < old_t {
+            self.refresh_availability()
         }
     }
 }
@@ -262,7 +239,7 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes().with_title("ThreadBloom");
         let window = Arc::new(event_loop.create_window(attrs).expect("window"));
         self.game.gpu = Some(pollster::block_on(Gpu::new(window)));
-        self.game.title();
+        self.game.redraw();
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.game.gpu = None;
@@ -315,28 +292,16 @@ impl ApplicationHandler for App {
                     .last_frame
                     .replace(now)
                     .map_or(1. / 60., |last| (now - last).as_secs_f32().min(0.05));
-                if let Some(animation) = &mut self.game.animation {
-                    animation.elapsed += dt;
-                    let t = (animation.elapsed / 0.6).min(1.);
-                    let (start, end) = (animation.start, animation.end);
-                    let moving = [
-                        start[0] + (end[0] - start[0]) * t,
-                        start[1] + (end[1] - start[1]) * t,
-                    ];
-                    animation.thread.step(start, moving, dt);
-                    if t >= 1. {
-                        self.game.animation = None;
-                    }
-                }
+                self.game.tick(dt);
                 if self.game.animation.is_none() {
                     self.last_frame = None;
                 }
                 if let Some(gpu) = &mut self.game.gpu {
-                    let loose = self.game.animation.as_ref().map(|a| (&a.thread, a.color));
+                    let animation = self.game.animation.as_ref();
                     gpu.render(Scene {
                         level: &self.game.level,
                         state: &self.game.state,
-                        loose,
+                        animation,
                         russian: self.game.russian,
                         menu: self.game.menu.then_some(&self.game.progress),
                         tutorial: self.game.tutorial,
@@ -349,7 +314,7 @@ impl ApplicationHandler for App {
                             !self.game.custom && self.game.progress.current + 1 < LEVEL_COUNT,
                         ),
                     });
-                    if loose.is_some() {
+                    if animation.is_some() {
                         gpu.window.request_redraw();
                     }
                 }

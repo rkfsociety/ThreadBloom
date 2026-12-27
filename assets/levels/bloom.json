@@ -8,6 +8,8 @@
   ],
   "spool_capacity": 5,
   "slots": 3,
+  "columns": 2,
+  "rack": [0, 1, 2, 3],
   "stitches": [
     {
       "id": 0,
@@ -16,7 +18,7 @@
         0.5
       ],
       "color": 0,
-      "length": 1,
+      "length": 5,
       "requires": []
     },
     {
@@ -146,7 +148,7 @@
         0.77
       ],
       "color": 3,
-      "length": 1,
+      "length": 5,
       "requires": []
     }
   ],

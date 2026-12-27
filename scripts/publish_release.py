@@ -1,4 +1,5 @@
 """Publish verified Android artifacts, then retain only the newest stable release."""
+import hashlib
 import json
 import os
 import shutil
@@ -43,10 +44,10 @@ def main():
     shutil.copyfile(apk, output / name)
     files = [str(output / name)]
     mode = os.environ.get("SIGNING_MODE")
-    if mode not in {"production", "development"}:
+    if mode != "production":
         raise ValueError("Unknown signing mode")
-    note = ("Signed with the configured release key." if mode == "production" else
-            "Development signature. This build uses a temporary debug key and may require uninstalling an earlier build.")
+    note = "Signed with the configured release key."
+    digest = "sha256:" + hashlib.sha256(apk.read_bytes()).hexdigest()
     existing = run("gh", "release", "view", tag, "--json", "isDraft", check=False)
     if existing.returncode == 0:
         if json.loads(existing.stdout)["isDraft"]:
@@ -64,6 +65,8 @@ def main():
         uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded"}
         if uploaded != {name} or len(data["assets"]) != 1:
             raise RuntimeError("Release must contain exactly one verified APK")
+        if data["assets"][0].get("digest") != digest:
+            raise RuntimeError("Uploaded APK digest mismatch")
         return data
 
     data = verify()
@@ -72,6 +75,8 @@ def main():
     if verify()["draft"]:
         raise RuntimeError("Release is still a draft")
 
+    if run("gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha").stdout.strip() != sha:
+        return
     # Only clean up after the new release is public and its APKs are present.
     pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
     releases = [item["tag_name"] for page in pages for item in page]

@@ -9,10 +9,13 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Deterministic rule tests and validation of all bundled levels.
 - Acceptance — workspace tests pass and every shipped level has a solution.
 
+- [x] Fixed rack with permanent orthogonal unlocks, forced winding and terminal loss.
+- [x] Host replay compares every completed animation sequence with the solver.
+
 ## 2. Android interaction
 
 - [x] NativeActivity client with portrait orientation and RU/EN interface.
-- [x] Single-pointer taps, drag cancellation and density-aware stitch selection.
+- [x] Single-pointer taps, drag cancellation and fixed rack hit testing.
 - [x] Undo, reset, tutorial, level selection, unlocks and local progress.
 - [x] Completion screen with next-level and replay actions.
 - [ ] Verify touch accuracy, system bars, back navigation and suspend/resume on physical devices.
@@ -31,8 +34,8 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 ## 4. Content production
 
 - [x] CLI image quantization, region layers, JSON editing and solver diagnostics.
-- [x] Three original bundled levels with verified solutions.
-- [ ] Create additional original artwork with distinct obstacle patterns.
+- [x] Four original levels with replayed solutions of 4, 5, 9 and 15 taps.
+- [x] Add Butterfly with layered colors and a gated lower wing region.
 - [ ] Playtest the tutorial and tune difficulty from observed failures.
 - Acceptance — every shipped level validates and solves, with documented playtest results.
 
@@ -40,10 +43,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] GitHub Actions tests, Android cross-build and signature verification.
 - [x] Automatic semantic versioning and a single APK release asset.
-- [x] Remove Pages deployment and browser editor.
-- [ ] Configure a persistent production keystore in GitHub Actions secrets.
+- [x] Keep the offline browser editor separate from the Android build. No Pages deployment.
+- [x] Configure a persistent production keystore in GitHub Actions secrets.
 - [ ] Verify an in-place upgrade between two production-signed APKs.
 - Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Older releases and version tags are removed only after successful publication.
+
+- [x] Add an Android emulator release gate for tutorial, blocked taps, win, loss, undo and resume. Inspect android-screens in the run for runtime evidence.
 
 ## 6. Next game iteration
 

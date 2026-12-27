@@ -16,10 +16,14 @@ struct Vertex {
     );
     let uv = corners[index];
     let angle = input.shape.w;
-    let rotated = vec2(uv.x * cos(angle) - uv.y * sin(angle),
-                       uv.x * sin(angle) + uv.y * cos(angle));
+    var offset = uv * input.shape.yz;
+    if input.shape.x == 4. {
+        let v = uv * vec2(input.shape.y, 0.004);
+        offset = vec2((v.x*cos(angle)-v.y*sin(angle))/input.shape.z,
+                      v.x*sin(angle)+v.y*cos(angle));
+    }
     var out: Vertex;
-    out.clip = vec4(input.position + rotated * input.shape.yz, 0., 1.);
+    out.clip = vec4(input.position + offset, 0., 1.);
     out.uv = uv;
     out.color = input.color;
     out.kind = input.shape.x;
@@ -38,19 +42,6 @@ struct Vertex {
         if d > 0.36 { discard; }
         let light = 0.65 + 0.35 * sqrt(max(0., 1. - d / 0.36));
         c *= light + 0.10 * sin(q.x * 42. + q.y * 16.);
-    } else if in.kind < 2.5 {
-        // Shaded spool with elliptical rims and wound thread.
-        let edge = abs(p.x);
-        let top = length(vec2(p.x, (p.y - 0.73) * 3.8));
-        let bottom = length(vec2(p.x, (p.y + 0.73) * 3.8));
-        if (edge > 0.72 || abs(p.y) > 0.73) && min(top, bottom) > 0.97 { discard; }
-        if top < 0.97 || bottom < 0.97 {
-            c = vec3(0.66, 0.40, 0.24) * (0.75 + 0.25 * (1. - edge));
-            if top < 0.22 { c *= 0.4; }
-        } else {
-            c *= (0.55 + 0.45 * sqrt(max(0., 1. - p.x*p.x))) *
-                 (0.90 + 0.10 * cos(p.y * 90.));
-        }
     } else if in.kind < 3.5 {
         c *= 0.75 + 0.15 * cos((p.x + p.y) * 25.);
     } else if in.kind < 4.5 {

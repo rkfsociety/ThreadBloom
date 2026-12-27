@@ -79,49 +79,81 @@ jobs:
       - name: Prepare APK signing
         id: signing
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [[ -z "$KEYSTORE_BASE64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             echo "mode=development" >> "$GITHUB_OUTPUT"
             echo "THREADBLOOM_ALLOW_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
-            echo "::warning::Using an ephemeral debug signing key. Configure release signing secrets for upgradeable production APKs."
             exit 0
           fi
           if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
             echo "All four Android signing secrets are required." >&2
             exit 1
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/threadbloom-release.jks"
-          echo "THREADBLOOM_KEYSTORE=$RUNNER_TEMP/threadbloom-release.jks" >> "$GITHUB_ENV"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/threadbloom-release.p12"
+          echo "THREADBLOOM_KEYSTORE=$RUNNER_TEMP/threadbloom-release.p12" >> "$GITHUB_ENV"
           echo "mode=production" >> "$GITHUB_OUTPUT"
       - name: Build signed release APK
         run: gradle :app:assembleRelease
         working-directory: android
         env:
-          THREADBLOOM_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          THREADBLOOM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          THREADBLOOM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          THREADBLOOM_STORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD }}
+          THREADBLOOM_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS }}
+          THREADBLOOM_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD }}
       - name: Verify and package APK
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/metadata"
+          grep -F "package: name='io.github.rkfsociety.threadbloom' versionCode='$THREADBLOOM_VERSION_CODE' versionName='$THREADBLOOM_VERSION'" "$RUNNER_TEMP/metadata"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           mkdir -p dist
           cp "$apk" dist/ThreadBloom.apk
       - name: Remove temporary signing key
         if: always()
-        run: rm -f "$RUNNER_TEMP/threadbloom-release.jks"
+        run: rm -f "$RUNNER_TEMP/threadbloom-release.p12"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: dist/ThreadBloom.apk
           if-no-files-found: error
+  smoke:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+      - name: Boot Android and play the signed APK
+        run: |
+          sudo chmod 666 /dev/kvm
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)
+          image="system-images;android-34;default;x86_64"
+          "$sdkmanager" emulator "$image"
+          echo no | "$(dirname "$sdkmanager")/avdmanager" create avd -n bloom -k "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$ANDROID_HOME/emulator/emulator" -avd bloom -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim > emulator.log 2>&1 &
+          trap 'adb logcat -d > android.log; adb emu kill || true' EXIT
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install ThreadBloom.apk
+          python3 scripts/android_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screens
+          path: |
+            screens/*.png
+            emulator.log
+            android.log
   release:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [android, version]
+    needs: [android, version, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -131,7 +163,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: android-apk
+          path: artifacts/android-apk
       - name: Publish latest Android release and remove older versions
         env:
           GH_TOKEN: ${{ github.token }}

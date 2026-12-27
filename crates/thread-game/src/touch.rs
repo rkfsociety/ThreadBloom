@@ -1,4 +1,4 @@
-//! Single-pointer taps in physical pixels. A drag or cancellation never selects a stitch.
+//! Single-pointer taps in physical pixels. A drag or cancellation never selects a spool.
 #[derive(Default)]
 pub struct TapTracker {
     active: Option<(u64, [f64; 2], bool)>,

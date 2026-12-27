@@ -1,6 +1,6 @@
 //! Platform-independent ThreadBloom rules, search and thread simulation.
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Stitch {
@@ -18,6 +18,9 @@ pub struct Level {
     /// RGB colors encoded as 0xRRGGBB.
     pub palette: Vec<u32>,
     pub spool_capacity: u32,
+    pub columns: usize,
+    /// Palette indices in fixed row-major order.
+    pub rack: Vec<u32>,
     pub slots: usize,
     pub stitches: Vec<Stitch>,
     #[serde(default)]
@@ -40,8 +43,17 @@ impl Obstacle {
 
 impl Level {
     pub fn validate(&self) -> Result<(), String> {
-        if self.palette.is_empty() || self.slots == 0 || self.spool_capacity == 0 {
-            return Err("palette, slots and capacity must be nonempty".into());
+        if self.palette.is_empty()
+            || !(1..=6).contains(&self.slots)
+            || self.spool_capacity == 0
+            || self.stitches.is_empty()
+            || self.palette.iter().any(|&v| v > 0xffffff)
+            || !(1..=6).contains(&self.columns)
+            || self.rack.is_empty()
+            || self.rack.len() > self.columns * 4
+            || self.rack.iter().any(|&c| c as usize >= self.palette.len())
+        {
+            return Err("invalid palette, stitches, slots, capacity or rack (max 6 by 4)".into());
         }
         let mut ids = HashSet::new();
         for s in &self.stitches {
@@ -60,6 +72,19 @@ impl Level {
                 .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
             {
                 return Err(format!("invalid position on {}", s.id));
+            }
+        }
+        for color in 0..self.palette.len() as u32 {
+            let demand: u64 = self
+                .stitches
+                .iter()
+                .filter(|s| s.color == color)
+                .map(|s| u64::from(s.length))
+                .sum();
+            let supply = self.rack.iter().filter(|&&c| c == color).count() as u64
+                * u64::from(self.spool_capacity);
+            if demand > supply {
+                return Err(format!("insufficient spools for color {color}"));
             }
         }
         for obstacle in &self.obstacles {
@@ -108,6 +133,7 @@ pub struct Spool {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct State {
+    pub taken: Vec<bool>,
     pub removed: Vec<bool>,
     pub slots: Vec<Option<Spool>>,
 }
@@ -115,6 +141,7 @@ pub struct State {
 impl State {
     pub fn new(level: &Level) -> Self {
         Self {
+            taken: vec![false; level.rack.len()],
             removed: vec![false; level.stitches.len()],
             slots: vec![None; level.slots],
         }
@@ -122,7 +149,7 @@ impl State {
     pub fn won(&self) -> bool {
         self.removed.iter().all(|v| *v)
     }
-    pub fn available(&self, level: &Level, index: usize) -> bool {
+    pub fn exposed(&self, level: &Level, index: usize) -> bool {
         let Some(s) = level.stitches.get(index) else {
             return false;
         };
@@ -154,7 +181,7 @@ impl State {
         {
             return false;
         }
-        self.slot_for(level, s).is_some()
+        true
     }
     pub fn obstacle_open(&self, level: &Level, obstacle: &Obstacle) -> bool {
         obstacle.unlock_after.iter().all(|id| {
@@ -165,30 +192,66 @@ impl State {
                 .is_some_and(|i| self.removed[i])
         })
     }
-    pub fn slot_for(&self, level: &Level, s: &Stitch) -> Option<usize> {
-        if let Some(i) = self.slots.iter().position(|slot| {
-            slot.as_ref()
-                .is_some_and(|p| p.color == s.color && p.used <= level.spool_capacity - s.length)
-        }) {
-            return Some(i);
+    pub fn unlocked(&self, level: &Level, i: usize) -> bool {
+        if i >= self.taken.len() || self.taken[i] {
+            return false;
         }
-        self.slots.iter().position(Option::is_none)
+        let w = level.columns;
+        i < w
+            || self.taken[i - w]
+            || (!i.is_multiple_of(w) && self.taken[i - 1])
+            || (i % w + 1 < w && self.taken.get(i + 1) == Some(&true))
+            || self.taken.get(i + w) == Some(&true)
     }
-    pub fn take(&mut self, level: &Level, index: usize) -> Result<(), &'static str> {
-        if !self.available(level, index) {
-            return Err("stitch unavailable");
+    /// Only active spools compete. File order breaks stitch ties, then lowest slot.
+    pub fn pending(&self, level: &Level) -> Option<(usize, usize)> {
+        level.stitches.iter().enumerate().find_map(|(i, s)| {
+            if self.removed[i] {
+                return None;
+            }
+            let slot = self.slots.iter().position(|v| {
+                v.as_ref().is_some_and(|p| {
+                    p.color == s.color && p.used <= level.spool_capacity - s.length
+                })
+            })?;
+            self.exposed(level, i).then_some((i, slot))
+        })
+    }
+    pub fn lost(&self, level: &Level) -> bool {
+        !self.won()
+            && self.pending(level).is_none()
+            && (self.slots.iter().all(Option::is_some)
+                || (0..level.rack.len()).all(|i| !self.unlocked(level, i)))
+    }
+    pub fn activate(&mut self, level: &Level, i: usize) -> Result<usize, &'static str> {
+        if self.won() || !self.unlocked(level, i) || self.pending(level).is_some() {
+            return Err("unavailable spool");
         }
-        let s = &level.stitches[index];
-        let slot = self.slot_for(level, s).ok_or("no spool slot")?;
-        let spool = self.slots[slot].get_or_insert(Spool {
-            color: s.color,
+        let slot = self
+            .slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or("full slots")?;
+        self.taken[i] = true;
+        self.slots[slot] = Some(Spool {
+            color: level.rack[i],
             used: 0,
         });
-        spool.used += s.length;
+        Ok(slot)
+    }
+    pub fn wind(&mut self, level: &Level) -> Option<(usize, usize)> {
+        let (i, slot) = self.pending(level)?;
+        self.removed[i] = true;
+        let spool = self.slots[slot].as_mut().unwrap();
+        spool.used += level.stitches[i].length;
         if spool.used == level.spool_capacity {
-            self.slots[slot] = None;
+            self.slots[slot] = None
         }
-        self.removed[index] = true;
+        Some((i, slot))
+    }
+    pub fn take(&mut self, level: &Level, i: usize) -> Result<(), &'static str> {
+        self.activate(level, i)?;
+        while self.wind(level).is_some() {}
         Ok(())
     }
 }
@@ -206,82 +269,56 @@ pub struct SearchReport {
     pub expanded: usize,
 }
 
-/// Find a solution using a greedy pass followed by bounded breadth-first search.
+/// Depth-first search favors moves that release a slot, then the most stitches.
+/// One edge is a rack tap plus all forced winding, identical to the client.
 pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, String> {
     level.validate()?;
-    if level.stitches.len() <= budget {
-        let mut state = State::new(level);
-        let mut path = Vec::new();
-        while !state.won() {
-            let next = (0..level.stitches.len())
-                .filter(|&i| state.available(level, i))
-                .max_by_key(|&i| {
-                    let s = &level.stitches[i];
-                    let used = state
-                        .slots
-                        .iter()
-                        .flatten()
-                        .find(|p| p.color == s.color && p.used <= level.spool_capacity - s.length)
-                        .map_or(0, |p| p.used);
-                    (used > 0, used + s.length, std::cmp::Reverse(i))
-                });
-            let Some(i) = next else { break };
-            if state.take(level, i).is_err() {
-                break;
-            }
-            path.push(i);
-        }
-        if state.won() {
-            return Ok(SearchReport {
-                status: SearchStatus::Solved,
-                expanded: path.len(),
-                path: Some(path),
-            });
-        }
-    }
-    let initial = State::new(level);
+    let mut stack = vec![(State::new(level), vec![])];
     let mut seen = HashSet::new();
-    seen.insert(initial.clone());
-    let mut queue = VecDeque::from([(initial, Vec::new())]);
-    let mut expanded = 0;
-    while let Some((state, path)) = queue.pop_front() {
+    while let Some((state, path)) = stack.pop() {
         if state.won() {
             return Ok(SearchReport {
                 status: SearchStatus::Solved,
                 path: Some(path),
-                expanded,
+                expanded: seen.len(),
             });
         }
-        if expanded >= budget {
+        if seen.contains(&state) {
+            continue;
+        }
+        if seen.len() >= budget {
             return Ok(SearchReport {
                 status: SearchStatus::BudgetExceeded,
                 path: None,
-                expanded,
+                expanded: seen.len(),
             });
         }
-        expanded += 1;
-        for i in 0..level.stitches.len() {
-            if state.available(level, i) {
-                let mut next = state.clone();
-                if next.take(level, i).is_ok() && seen.insert(next.clone()) {
-                    if seen.len() > budget.saturating_mul(8).max(1) {
-                        return Ok(SearchReport {
-                            status: SearchStatus::BudgetExceeded,
-                            path: None,
-                            expanded,
-                        });
-                    }
-                    let mut steps = path.clone();
-                    steps.push(i);
-                    queue.push_back((next, steps));
+        let mut moves = Vec::new();
+        if !state.lost(level) {
+            for i in 0..level.rack.len() {
+                if !state.unlocked(level, i) {
+                    continue;
                 }
+                let mut next = state.clone();
+                next.take(level, i)?;
+                let score = (
+                    next.slots.iter().filter(|s| s.is_none()).count(),
+                    next.removed.iter().filter(|v| **v).count(),
+                    std::cmp::Reverse(i),
+                );
+                let mut steps = path.clone();
+                steps.push(i);
+                moves.push((score, next, steps));
             }
         }
+        seen.insert(state);
+        moves.sort_unstable_by_key(|m| m.0);
+        stack.extend(moves.into_iter().map(|(_, s, p)| (s, p)));
     }
     Ok(SearchReport {
         status: SearchStatus::Unsolvable,
         path: None,
-        expanded,
+        expanded: seen.len(),
     })
 }
 
@@ -325,6 +362,7 @@ impl Thread {
     }
     pub fn step(&mut self, start: [f32; 2], end: [f32; 2], dt: f32) {
         let last = self.particles.len() - 1;
+        self.segment = (start[0] - end[0]).hypot(start[1] - end[1]) * 1.025 / last as f32;
         for p in &mut self.particles[1..last] {
             let old = p.position;
             for (axis, acceleration) in [0.0, -0.8].into_iter().enumerate() {
@@ -350,20 +388,21 @@ impl Thread {
                 if wa + wb == 0.0 {
                     continue;
                 }
-                for k in 0..2 {
-                    self.particles[i].position[k] += d[k] * correction * wa / (wa + wb);
-                    self.particles[i + 1].position[k] -= d[k] * correction * wb / (wa + wb);
+                for (k, delta) in d.iter().enumerate() {
+                    self.particles[i].position[k] += delta * correction * wa / (wa + wb);
+                    self.particles[i + 1].position[k] -= delta * correction * wb / (wa + wb);
                 }
             }
         }
     }
 }
 
-pub const LEVEL_COUNT: usize = 3;
+pub const LEVEL_COUNT: usize = 4;
 
 pub fn builtin_level(index: usize) -> Level {
     let source = match index {
         1 => include_str!("../../../assets/levels/leaf.json"),
+        3 => include_str!("../../../assets/levels/butterfly.json"),
         2 => include_str!("../../../assets/levels/star.json"),
         _ => include_str!("../../../assets/levels/bloom.json"),
     };
@@ -382,7 +421,15 @@ mod tests {
         for index in 0..LEVEL_COUNT {
             let level = builtin_level(index);
             level.validate().unwrap();
-            assert!(solve(&level, 100_000).is_some(), "level {index}");
+            let path = solve(&level, 100_000).unwrap_or_else(|| panic!("level {index}"));
+            let mut state = State::new(&level);
+            for i in path {
+                assert!(!state.lost(&level));
+                state.activate(&level, i).unwrap();
+                while state.wind(&level).is_some() {}
+            }
+            assert!(state.won() && !state.lost(&level));
+            assert!(state.slots.iter().all(Option::is_none));
         }
     }
     #[test]
@@ -402,30 +449,43 @@ mod tests {
         l.stitches[0].requires = vec![l.stitches[0].id];
         assert!(l.validate().is_err());
         let mut state = State::new(&l);
-        assert!(state.take(&l, 0).is_err());
+        assert!(state.take(&l, l.columns).is_err());
     }
     #[test]
     fn gate_and_spool_rules() {
         let level = demo_level();
         let mut state = State::new(&level);
-        assert!(!state.available(&level, 11));
-        state.take(&level, 0).unwrap();
-        state.take(&level, 3).unwrap();
-        assert!(state.obstacle_open(&level, &level.obstacles[0]));
-        assert!(state.available(&level, 11));
-        assert!(state.take(&level, 3).is_err());
-        let mut tiny = level.clone();
-        tiny.slots = 1;
-        tiny.spool_capacity = 1;
-        tiny.stitches.iter_mut().for_each(|s| s.length = 1);
-        let mut state = State::new(&tiny);
-        state.take(&tiny, 0).unwrap();
+        assert_eq!(state.pending(&level), None);
+        state.activate(&level, 0).unwrap();
+        assert!(state.unlocked(&level, level.columns));
+        assert!(!state.unlocked(&level, level.columns + 1));
+        assert!(state.activate(&level, 1).is_err());
+        assert_eq!(state.wind(&level), Some((0, 0)));
         assert!(state.slots[0].is_none());
+        assert!(state.take(&level, 0).is_err());
+        assert!(!state.obstacle_open(&level, &level.obstacles[0]));
+        state.take(&level, 1).unwrap();
+        assert!(state.obstacle_open(&level, &level.obstacles[0]));
+    }
+    #[test]
+    fn holes_unlock_only_orthogonal_cells() {
+        let mut l = demo_level();
+        l.columns = 3;
+        l.rack = vec![0; 12];
+        l.slots = 6;
+        let mut s = State::new(&l);
+        for i in [1, 4, 7, 6] {
+            s.take(&l, i).unwrap();
+        }
+        assert!(s.unlocked(&l, 3) && s.unlocked(&l, 5) && s.unlocked(&l, 8) && s.unlocked(&l, 10));
+        assert!(!s.unlocked(&l, 11));
+        assert_eq!(s.taken.iter().filter(|v| **v).count(), 4);
     }
     #[test]
     fn search_distinguishes_dead_ends_and_budget() {
         let mut level = demo_level();
         level.stitches.truncate(2);
+        level.stitches[0].length = 1;
         level.stitches[0].requires.clear();
         level.stitches[1].requires.clear();
         level.stitches[0].color = 0;
@@ -433,6 +493,7 @@ mod tests {
         level.obstacles.clear();
         level.slots = 1;
         level.spool_capacity = 2;
+        level.rack = vec![0, 1];
         assert_eq!(
             solve_detailed(&level, 0).unwrap().status,
             SearchStatus::BudgetExceeded
@@ -455,6 +516,8 @@ mod tests {
             level.obstacles.clear();
             level.slots = level.palette.len();
             level.spool_capacity = 4;
+            level.columns = 6;
+            level.rack = (0..24).map(|i| i % 4).collect();
             for id in 0..24 {
                 let requires = if id > 0 && next() % 3 != 0 {
                     vec![next() % id]
@@ -473,7 +536,7 @@ mod tests {
             let path = solve(&level, 10_000).unwrap();
             let mut state = State::new(&level);
             for i in path {
-                assert!(state.available(&level, i));
+                assert!(state.unlocked(&level, i));
                 state.take(&level, i).unwrap();
                 assert!(state.take(&level, i).is_err());
                 assert!(state
@@ -491,6 +554,23 @@ mod tests {
         level.obstacles[0].unlock_after = vec![11];
         assert!(level.validate().is_err());
         assert!(solve(&level, 100).is_none());
+    }
+    #[test]
+    fn blocked_slots_lose_only_after_winding() {
+        let l = builtin_level(3);
+        let mut s = State::new(&l);
+        s.take(&l, 0).unwrap();
+        assert!(!s.lost(&l));
+        let before = s.clone();
+        s.take(&l, 3).unwrap();
+        assert!(s.lost(&l));
+        assert!(s.take(&l, 1).is_err());
+        s = before;
+        s.activate(&l, 1).unwrap();
+        assert!(!s.lost(&l));
+        assert!(s.slots.iter().all(Option::is_some));
+        while s.wind(&l).is_some() {}
+        assert!(!s.lost(&l));
     }
     #[test]
     fn thread_pins_endpoints() {

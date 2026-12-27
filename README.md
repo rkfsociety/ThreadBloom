@@ -1,12 +1,12 @@
 # ThreadBloom
 
-An original Android embroidery puzzle. Unravel stitches, wind colored threads onto spools and unlock gates. The game runs on a custom Rust, wgpu and WGSL engine in portrait orientation.
+An original Android embroidery puzzle. Tap a lit spool in the lower rack. Only the top row starts unlocked. Empty cells expose their four neighbors. Active spools pull matching stitches automatically and disappear when full. Clear the picture before the slots jam. Undo or reset to recover. The game runs on a custom Rust, wgpu and WGSL engine in portrait orientation.
 
 ## Install
 
 Download [ThreadBloom.apk from the latest release](https://github.com/rkfsociety/ThreadBloom/releases/latest/download/ThreadBloom.apk).
 
-Release notes identify the signing mode. Production builds use the configured release keystore. Until those secrets are configured, CI uses a temporary development signature. Android may require uninstalling an earlier development build before installing a new one. Uninstalling removes local progress.
+Main releases require the persistent signing key. Android may require uninstalling an earlier development build before installing a new one. Uninstalling removes local progress.
 
 ## Develop
 
@@ -24,7 +24,7 @@ The debug APK is under android/app/build/outputs/apk/debug. See [Android signing
 
 ## Level tools
 
-The CLI is an offline development tool.
+From the repository root run `python -m http.server 8000 --bind 127.0.0.1` and open [the editor](http://127.0.0.1:8000/web/editor.html). Edit the rack as comma-separated palette indices or click a cell to paint it. Export JSON and verify it with the CLI. The browser checks structure only. Solver output is a list of zero-based rack positions, counted left to right from the top. Older levels need columns and rack fields.
 
 ```sh
 cargo run -p thread-tools -- validate assets/levels/bloom.json

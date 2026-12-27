@@ -1,10 +1,13 @@
 //! Mobile GPU rendering, instanced embroidery and interface geometry.
-use crate::{progress, spool};
+use crate::{
+    play::{self, Animation, Phase},
+    progress, spool,
+};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use thread_core::{Level, State, Thread, LEVEL_COUNT};
+use thread_core::{Level, State, LEVEL_COUNT};
 use winit::window::Window;
 
 #[repr(C)]
@@ -17,7 +20,7 @@ pub(crate) struct Instance {
 pub(crate) struct Scene<'a> {
     pub(crate) level: &'a Level,
     pub(crate) state: &'a State,
-    pub(crate) loose: Option<(&'a Thread, u32)>,
+    pub(crate) animation: Option<&'a Animation>,
     pub(crate) russian: bool,
     pub(crate) menu: Option<&'a progress::Progress>,
     pub(crate) tutorial: Option<usize>,
@@ -130,10 +133,7 @@ impl Gpu {
         self.spools.depth = spool::Spools::depth(&self.device, w, h);
     }
     pub(crate) fn layout(&self) -> ([f32; 2], [f32; 2]) {
-        let w = self.config.width as f32;
-        let h = self.config.height as f32;
-        let side = (w * 0.92).min(h * 0.66);
-        ([0., 0.10], [side / w, side / h])
+        play::layout(self.config.width as f32 / self.config.height as f32)
     }
     fn point(&self, p: [f32; 2]) -> [f32; 2] {
         let (c, s) = self.layout();
@@ -171,7 +171,7 @@ impl Gpu {
         let Scene {
             level,
             state,
-            loose,
+            animation,
             russian,
             menu,
             tutorial,
@@ -214,54 +214,96 @@ impl Gpu {
                 shape: [1., radius, radius * aspect, 0.],
             });
         }
-        let mut spool_instances = Vec::new();
-        for (i, spool) in state.slots.iter().enumerate() {
-            let x = -0.75 + (i as f32 + 0.5) * 1.5 / state.slots.len() as f32;
-            let color = spool.as_ref().map_or([0.38, 0.36, 0.33, 1.], |s| {
-                rgb(level.palette[s.color as usize])
-            });
-            let sy = 0.12_f32.min(0.45 / aspect);
-            let half_width = 0.55 / state.slots.len() as f32;
-            let fill = spool
-                .as_ref()
-                .map_or(0., |s| s.used as f32 / level.spool_capacity as f32);
+        let lost = animation.is_none() && state.lost(level);
+        let modal = menu.is_some() || tutorial.is_some() || completion.is_some() || lost;
+        let mut spool_instances = Vec::with_capacity(level.rack.len() + level.slots);
+        let rows = level.rack.len().div_ceil(level.columns);
+        let scale = (0.235 / rows as f32)
+            .min(0.112)
+            .min(0.88 * aspect / level.columns as f32);
+        for (i, &id) in level.rack.iter().enumerate() {
+            let position = play::rack(level, i);
+            let unlocked = state.unlocked(level, i);
             instances.push(Instance {
-                position: [x, -0.965],
-                color: [0.18, 0.21, 0.23, 1.],
-                shape: [5., half_width, 0.012, 0.],
+                position,
+                color: if unlocked {
+                    [0.145, 0.19, 0.205, 1.]
+                } else {
+                    [0.04, 0.055, 0.065, 1.]
+                },
+                shape: [5., scale / aspect, scale * 1.1, 0.],
             });
-            if fill > 0. {
-                instances.push(Instance {
-                    position: [x - half_width * (1. - fill), -0.965],
-                    color,
-                    shape: [5., half_width * fill, 0.012, 0.],
-                });
+            if state.taken[i] {
+                continue;
+            }
+            let mut color = rgb(level.palette[id as usize]);
+            if !unlocked {
+                color[3] = 0.36
             }
             spool_instances.push(Instance {
-                position: [x, -0.80],
+                position,
                 color,
-                shape: [2., sy / aspect, sy, 0.],
+                shape: [2., scale / aspect, scale, 0.65],
             });
         }
-        if let Some((thread, color)) = loose {
+        let sy = 0.11_f32.min(0.85 * aspect / level.slots as f32);
+        for (i, spool) in state.slots.iter().enumerate() {
+            let mut position = play::slot(level, i);
+            instances.push(Instance {
+                position,
+                color: [0.105, 0.125, 0.14, 1.],
+                shape: [5., sy / aspect, sy * 1.12, 0.],
+            });
+            let Some(spool) = spool else { continue };
+            let mut fill = spool.used as f32;
+            let mut h = sy;
+            if let Some(a) = animation.filter(|a| a.target == i) {
+                match a.phase {
+                    Phase::Flight(from) => {
+                        let start = play::rack(level, from);
+                        let t = a.t * a.t * (3. - 2. * a.t);
+                        for j in 0..2 {
+                            position[j] = start[j] + (position[j] - start[j]) * t
+                        }
+                        position[1] += 0.18 * t * (1. - t);
+                        h = scale + (sy - scale) * t;
+                    }
+                    Phase::Wind(j, _) => fill += a.t * level.stitches[j].length as f32,
+                }
+            }
+            let color = rgb(level.palette[spool.color as usize]);
+            spool_instances.push(Instance {
+                position,
+                color,
+                shape: [2., h / aspect, h, fill / level.spool_capacity as f32],
+            });
+        }
+        if modal {
+            spool_instances.clear()
+        }
+        if let Some(Animation {
+            phase: Phase::Wind(i, thread),
+            ..
+        }) = animation
+        {
+            let color = level.palette[level.stitches[*i].color as usize];
             for pair in thread.particles.windows(2) {
-                let a = self.point(pair[0].position);
-                let b = self.point(pair[1].position);
+                let a = pair[0].position;
+                let b = pair[1].position;
                 let dx = (b[0] - a[0]) * aspect;
                 let dy = b[1] - a[1];
                 let len = (dx * dx + dy * dy).sqrt();
-                // Rotation is in NDC, so compute the angle in that coordinate system.
-                let angle = (b[1] - a[1]).atan2(b[0] - a[0]);
+                let angle = dy.atan2(dx);
                 if len > 0.0001 {
                     instances.push(Instance {
                         position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
                         color: rgb(color),
-                        shape: [4., ((b[0] - a[0]).hypot(b[1] - a[1])) / 2., 0.003, angle],
+                        shape: [4., len * 0.52, aspect, angle],
                     });
                 }
             }
         }
-        let pixel = 0.012_f32.min(aspect * 0.0065);
+        let pixel = 0.012_f32.min(aspect * 0.0057);
         if let Some(progress) = menu {
             instances.push(Instance {
                 position: [0., 0.05],
@@ -272,7 +314,7 @@ impl Gpu {
             let width = label.chars().count() as f32 * pixel * 12. / aspect;
             self.text(&mut instances, label, [-width / 2., 0.64], pixel, aspect);
             for i in 0..LEVEL_COUNT {
-                let y = 0.38 - i as f32 * 0.38;
+                let y = 0.43 - i as f32 * 0.29;
                 let color = if i < progress.unlocked {
                     [0.30, 0.25, 0.16, 1.]
                 } else {
@@ -299,9 +341,9 @@ impl Gpu {
                 shape: [5., 0.78, 0.53, 0.],
             });
             let label = if russian {
-                ["НАЖМИ СТЕЖОК", "НАМОТАЙ НИТЬ", "ОТКРОЙ ЗАМКИ"][step]
+                ["НАЖМИ КАТУШКУ", "НАМОТАЙ НИТЬ", "ОТКРОЙ СОСЕДЕЙ"][step]
             } else {
-                ["TAP A STITCH", "FILL THE SPOOLS", "UNLOCK GATES"][step]
+                ["TAP A SPOOL", "FILL THE SPOOLS", "OPEN NEIGHBORS"][step]
             };
             let scale = pixel.min(1.30 * aspect / (label.chars().count() as f32 * 12.));
             let width = label.chars().count() as f32 * scale * 12. / aspect;
@@ -321,14 +363,33 @@ impl Gpu {
                 });
             }
         }
-        if let Some(has_next) = completion {
+        if let Some(has_next) = completion
+            .or(lost.then_some(false))
+            .filter(|_| menu.is_none() && tutorial.is_none())
+        {
             instances.push(Instance {
                 position: [0., 0.05],
                 color: [0.09, 0.12, 0.15, 1.],
                 shape: [5., 0.78, 0.53, 0.],
             });
-            let title = if russian { "ГОТОВО" } else { "DONE" };
-            let primary = if has_next {
+            let title = if lost {
+                if russian {
+                    "ТУПИК"
+                } else {
+                    "STUCK"
+                }
+            } else if russian {
+                "ГОТОВО"
+            } else {
+                "DONE"
+            };
+            let primary = if lost {
+                if russian {
+                    "НАЗАД"
+                } else {
+                    "UNDO"
+                }
+            } else if has_next {
                 if russian {
                     "ДАЛЕЕ"
                 } else {
@@ -351,8 +412,8 @@ impl Gpu {
         self.text(
             &mut instances,
             &progress,
-            [-0.25, -0.64],
-            pixel.min(0.005),
+            [-0.18, -0.945],
+            pixel.min(aspect * 0.004),
             aspect,
         );
         let (reset, undo, language) = if russian {
@@ -431,7 +492,7 @@ impl Gpu {
                     view: &self.spools.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
@@ -464,6 +525,8 @@ fn glyph(c: char) -> [u8; 7] {
         'A' | 'А' => [14, 17, 17, 31, 17, 17, 17],
         'B' => [30, 17, 17, 30, 17, 17, 30],
         'C' | 'С' => [14, 17, 16, 16, 16, 17, 14],
+        'П' => [31, 17, 17, 17, 17, 17, 17],
+        'Ш' => [21, 21, 21, 21, 21, 21, 31],
         'G' => [14, 17, 16, 23, 17, 17, 15],
         'K' | 'К' => [17, 18, 20, 24, 20, 18, 17],
         'L' => [16, 16, 16, 16, 16, 16, 31],
