@@ -37,8 +37,36 @@ pub fn slot(level: &Level, i: usize) -> [f32; 2] {
     [((i as f32 + 0.5) / level.slots as f32 - 0.5) * 1.78, -0.058]
 }
 pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
-    let side = (aspect * 0.90).min(0.342);
-    ([0., 0.462], [side / aspect, side])
+    let side = (aspect * 0.96).min(0.365);
+    ([0., 0.455], [side / aspect, side])
+}
+
+/// Two-column level picker. Rendering and input share these bounds.
+pub fn menu_cell(i: usize) -> [f32; 2] {
+    [
+        if i.is_multiple_of(2) { -0.48 } else { 0.48 },
+        0.52 - (i / 2) as f32 * 0.33,
+    ]
+}
+
+pub fn menu_hit(count: usize, x: f32, y: f32) -> Option<usize> {
+    (0..count).find(|&i| {
+        let [cx, cy] = menu_cell(i);
+        (x - cx).abs() < 0.43 && (y - cy).abs() < 0.15
+    })
+}
+
+pub fn menu_close_hit(x: f32, y: f32) -> bool {
+    x.abs() < 0.43 && (y + 0.79).abs() < 0.075
+}
+
+pub const TUTORIAL_TAPS: [usize; 3] = [0, 1, 8];
+
+pub fn toolbar_hit(x: f32, y: f32) -> Option<usize> {
+    if (y - 0.914).abs() > 0.056 {
+        return None;
+    }
+    (0..4).find(|&i| (x - (i as f32 * 0.5 - 0.75)).abs() <= 0.234)
 }
 
 fn bottom(l: &Level, i: usize) -> [f32; 2] {
@@ -172,6 +200,36 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_and_picture_fit_portrait_surfaces() {
+        assert_eq!(TUTORIAL_TAPS, [0, 1, 8]);
+        for i in 0..thread_core::LEVEL_COUNT {
+            let [x, y] = menu_cell(i);
+            assert_eq!(menu_hit(thread_core::LEVEL_COUNT, x, y), Some(i));
+        }
+        assert_eq!(menu_hit(thread_core::LEVEL_COUNT, 0., 0.), None);
+        assert!(menu_close_hit(0., -0.79));
+        assert_eq!(toolbar_hit(0., 0.83), None);
+        for i in 0..4 {
+            assert_eq!(toolbar_hit(i as f32 * 0.5 - 0.75, 0.914), Some(i));
+        }
+        for aspect in [360. / 640., 720. / 1440., 1080. / 2400.] {
+            let ([_, y], [w, h]) = layout(aspect);
+            assert!(w * 1.045 < 1.);
+            assert!(y + h * 1.045 < 0.858);
+            assert!(y - h * 1.045 > 0.024);
+            assert!((w * aspect - h).abs() < 0.00001);
+        }
+        let level = thread_core::builtin_level(0);
+        let mut state = State::new(&level);
+        for i in TUTORIAL_TAPS
+            .into_iter()
+            .chain((0..level.rack.len()).filter(|i| !TUTORIAL_TAPS.contains(i)))
+        {
+            state.take(&level, i).unwrap();
+        }
+        assert!(state.won());
+    }
     #[test]
     fn pacing_reports_measured_intervals_and_resets() {
         let mut pacing = FramePacing::default();

@@ -143,13 +143,14 @@ def start():
 def play_bloom():
     # The introductory rack has a certified row-major path. Wait for the
     # actual rendered surface to settle after each tap, excluding system bars.
-    for i in range(64):
+    order = [0, 1, 8] + [i for i in range(64) if i not in (0, 1, 8)]
+    for move, i in enumerate(order):
         x = round(14.4 + (i % 8 + 0.5) * 86.4)
         y = round(856.8 + (i // 8 + 0.5) * 68.22)
         before = capture()[120*2880:1390*2880]
         tap(x, y, 0.35)
-        if i in (0, 7, 31, 55):
-            screen(f"move-{i+1}")
+        if move in (0, 7, 31, 55):
+            screen(f"move-{move+1}")
         last = None
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -161,7 +162,7 @@ def play_bloom():
         else:
             screen(f"stalled-{i}")
             raise RuntimeError(f"Tap {i} did not change and settle the game")
-        print("Played", i+1, flush=True)
+        print("Played", move+1, flush=True)
 
 
 def main():
@@ -178,9 +179,14 @@ def main():
     if previous is not None:
         install(previous)
         start()
-        check("before-upgrade-tutorial", True)
+        screen("before-upgrade-tutorial")
+        # Older releases used three dialog taps. Guided releases accept
+        # highlighted rack cells instead.
         for _ in range(3):
             tap(360, 750)
+        for i in (0, 1, 8):
+            tap(round(14.4 + (i % 8 + 0.5) * 86.4),
+                round(856.8 + (i // 8 + 0.5) * 68.22))
         check("before-upgrade", False)
         install("ThreadBloom.apk", replace=True)
         start()
@@ -190,10 +196,7 @@ def main():
     else:
         install("ThreadBloom.apk")
     start()
-    check("tutorial", True)
-    for _ in range(3):
-        tap(360, 750)
-    check("bloom", False)
+    check("tutorial", False)
     board = capture()[120*2880:1390*2880]
     tap(360, 460)
     tap(195, 1190)

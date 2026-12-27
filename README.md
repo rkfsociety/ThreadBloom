@@ -2,6 +2,11 @@
 
 An original Android embroidery puzzle. Tap a lit spool in the lower rack. Only the top row starts unlocked. Empty cells expose their four neighbors. Five slots sit between the picture and the fixed rack. Only the bottom row feeds them. One pixel winds one thread, then its column falls. A spool gets its share of unreserved matching threads when selected and disappears when full. Clear the picture before the slots jam. Undo or reset to recover. The game runs on a custom Rust, wgpu and WGSL engine in portrait orientation.
 
+The first level guides three taps using highlighted cells. The level picker
+shows previews and unlocks levels in campaign order. Settled taps, unlocked
+levels and language are saved locally. Switching levels preserves each
+campaign run. Imported levels remain session-only.
+
 ## Install
 
 Download [ThreadBloom.apk from the latest release](https://github.com/rkfsociety/ThreadBloom/releases/latest/download/ThreadBloom.apk).
@@ -38,6 +43,13 @@ cargo run -p thread-tools -- solve assets/levels/bloom.json
 cargo run -p thread-tools -- generate picture.png level.json 12 4 3
 cargo run -p thread-tools -- analyze level.json 100000
 cargo run -p thread-tools -- edit level.json edited.json link 2 1
+cargo run -p thread-tools -- original harbor harbor.json
 ```
+
+Harbor, Lantern, Koi and Garden are original procedural pixel illustrations
+created in `crates/thread-tools/src/original.rs`. The generator constructs
+and verifies a playable rack. Reproduce each asset with
+`thread-tools original harbor|lantern|koi|garden OUTPUT`, selecting one
+design per invocation.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md). Code and original level data use the MIT license.

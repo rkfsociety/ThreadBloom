@@ -202,7 +202,7 @@ impl Gpu {
         instances.push(Instance {
             position: center,
             color: [0.64, 0.36, 0.16, 1.],
-            shape: [8., size[0] * 1.075, size[1] * 1.075, 0.],
+            shape: [8., size[0] * 1.045, size[1] * 1.045, 0.],
         });
         instances.push(Instance {
             position: center,
@@ -278,7 +278,11 @@ impl Gpu {
             instances.push(Instance {
                 position,
                 color: if unlocked {
-                    [0.16, 0.31, 0.30, 1.]
+                    if tutorial.is_some_and(|step| play::TUTORIAL_TAPS[step] == i) {
+                        [0.68, 0.45, 0.17, 1.]
+                    } else {
+                        [0.16, 0.31, 0.30, 1.]
+                    }
                 } else {
                     [0.075, 0.12, 0.13, 1.]
                 },
@@ -305,7 +309,7 @@ impl Gpu {
             });
             let mut color = rgb(level.palette[id as usize]);
             if !unlocked {
-                color[3] = 0.40
+                color[3] = 0.78
             }
             self.spool_scratch.push(Instance {
                 position,
@@ -318,9 +322,25 @@ impl Gpu {
             let mut position = play::slot(level, i);
             instances.push(Instance {
                 position,
-                color: [0.10, 0.19, 0.20, 1.],
+                color: [0.22, 0.29, 0.26, 1.],
                 shape: [7., (sy * 1.18 / aspect).min(0.16), sy * 1.16, 0.],
             });
+            instances.push(Instance {
+                position,
+                color: [0.065, 0.13, 0.14, 1.],
+                shape: [7., (sy * 1.08 / aspect).min(0.145), sy * 1.02, 0.],
+            });
+            if spool.is_none() {
+                let digit = (i + 1).to_string();
+                let px = 0.004;
+                self.text(
+                    &mut instances,
+                    &digit,
+                    [position[0] - 5. * px / aspect, position[1] + 7. * px],
+                    px,
+                    aspect,
+                );
+            }
             let Some(spool) = spool else { continue };
             let remaining = (spool.capacity - spool.used).to_string();
             let px = 0.0026_f32.min(aspect * 0.15 / (12. * remaining.len() as f32));
@@ -405,62 +425,129 @@ impl Gpu {
         let pixel = 0.012_f32.min(aspect * 0.0065);
         if let Some(progress) = menu {
             instances.push(Instance {
-                position: [0., 0.05],
-                color: [0.045, 0.10, 0.11, 1.],
-                shape: [5., 0.72, 0.67, 0.],
+                position: [0., 0.],
+                color: [0.035, 0.085, 0.10, 1.],
+                shape: [6., 1., 1., 0.],
             });
             let label = if russian { "УРОВНИ" } else { "LEVELS" };
-            let width = label.chars().count() as f32 * pixel * 12. / aspect;
-            self.text(&mut instances, label, [-width / 2., 0.64], pixel, aspect);
+            let px = pixel.min(0.85 * aspect / (label.chars().count() as f32 * 12.));
+            let width = label.chars().count() as f32 * px * 12. / aspect;
+            self.text(&mut instances, label, [-width / 2., 0.79], px, aspect);
             for i in 0..LEVEL_COUNT {
-                let y = 0.43 - i as f32 * 0.29;
+                let [x, y] = play::menu_cell(i);
                 let color = if i < progress.unlocked {
-                    [0.30, 0.25, 0.16, 1.]
+                    [0.19, 0.29, 0.26, 1.]
                 } else {
-                    [0.17, 0.20, 0.22, 1.]
+                    [0.085, 0.15, 0.16, 1.]
                 };
+                if i == progress.current {
+                    instances.push(Instance {
+                        position: [x, y],
+                        color: [0.62, 0.43, 0.19, 1.],
+                        shape: [6., 0.43, 0.15, 0.],
+                    });
+                }
                 instances.push(Instance {
-                    position: [0., y - 0.04],
+                    position: [x, y],
                     color,
-                    shape: [5., 0.40, 0.13, 0.],
+                    shape: [
+                        6.,
+                        if i == progress.current { 0.414 } else { 0.43 },
+                        if i == progress.current { 0.143 } else { 0.15 },
+                        0.,
+                    ],
                 });
+                let r = 0.085_f32.min(0.22 * aspect);
+                for (j, &c) in previews()[i].iter().enumerate() {
+                    let mut color = rgb(c);
+                    if i >= progress.unlocked {
+                        for channel in &mut color[..3] {
+                            *channel *= 0.70;
+                        }
+                    }
+                    instances.push(Instance {
+                        position: [
+                            x + ((j % 8) as f32 - 3.5) * r / (4. * aspect),
+                            y + 0.035 - ((j / 8) as f32 - 3.5) * r / 4.,
+                        ],
+                        color,
+                        shape: [1., r / (8. * aspect), r / 8., 0.],
+                    });
+                }
+                let names = if russian {
+                    [
+                        "ЦВЕТОК",
+                        "ЛИСТ",
+                        "ЗВЕЗДА",
+                        "БАБОЧКА",
+                        "ГАВАНЬ",
+                        "ФОНАРЬ",
+                        "КОИ",
+                        "ЛУНА",
+                    ]
+                } else {
+                    [
+                        "BLOOM",
+                        "LEAF",
+                        "STAR",
+                        "BUTTERFLY",
+                        "HARBOR",
+                        "LANTERN",
+                        "KOI",
+                        "GARDEN",
+                    ]
+                };
+                let number = format!("{} {}", i + 1, names[i]);
+                let px = 0.004_f32.min(0.74 * aspect / (12. * number.chars().count() as f32));
                 self.text(
                     &mut instances,
-                    &(i + 1).to_string(),
-                    [-pixel / aspect, y + 0.025],
-                    pixel,
+                    &number,
+                    [
+                        x - (number.chars().count() as f32 * 6. - 1.) * px / aspect,
+                        y - 0.075,
+                    ],
+                    px,
                     aspect,
                 );
             }
+            instances.push(Instance {
+                position: [0., -0.79],
+                color: [0.12, 0.24, 0.23, 1.],
+                shape: [6., 0.43, 0.075, 0.],
+            });
+            let back = if russian { "НАЗАД" } else { "BACK" };
+            let px = 0.004;
+            self.text(
+                &mut instances,
+                back,
+                [
+                    -(back.chars().count() as f32 * 6. - 1.) * px / aspect,
+                    -0.79 + 6. * px,
+                ],
+                px,
+                aspect,
+            );
         }
         if let Some(step) = tutorial {
             instances.push(Instance {
-                position: [0., 0.405],
+                position: [0., 0.047],
                 color: [0.045, 0.10, 0.11, 1.],
-                shape: [5., 0.74, 0.25, 0.],
+                shape: [6., 0.84, 0.025, 0.],
             });
             let label = if russian {
-                ["НАЖМИ КАТУШКУ", "НИТЬ СНИЗУ", "ОТКРОЙ СОСЕДЕЙ"][step]
+                ["1 НАЖМИ ЗОЛОТУЮ", "2 НИТЬ ИДЕТ СНИЗУ", "3 ОТКРОЙ СОСЕДЕЙ"][step]
             } else {
-                ["TAP A SPOOL", "BOTTOM ROW ONLY", "OPEN NEIGHBORS"][step]
+                ["1 TAP GOLD SPOOL", "2 WIND FROM BELOW", "3 OPEN A NEIGHBOR"][step]
             };
-            let scale = pixel.min(1.30 * aspect / (label.chars().count() as f32 * 12.));
+            let scale = 0.0030_f32.min(1.58 * aspect / (label.chars().count() as f32 * 12.));
             let width = label.chars().count() as f32 * scale * 12. / aspect;
-            self.text(&mut instances, label, [-width / 2., 0.55], scale, aspect);
-            let next = if russian { "ДАЛЕЕ" } else { "NEXT" };
-            let width = next.chars().count() as f32 * pixel * 12. / aspect;
-            self.text(&mut instances, next, [-width / 2., 0.385], pixel, aspect);
-            for i in 0..3 {
-                instances.push(Instance {
-                    position: [-0.12 + i as f32 * 0.12, 0.24],
-                    color: if i == step {
-                        [0.96, 0.77, 0.35, 1.]
-                    } else {
-                        [0.32, 0.36, 0.39, 1.]
-                    },
-                    shape: [5., 0.035, 0.025, 0.],
-                });
-            }
+            self.text(
+                &mut instances,
+                label,
+                [-width / 2., 0.047 + 6. * scale],
+                scale,
+                aspect,
+            );
         }
         if let Some(has_next) = completion
             .or(lost.then_some(false))
@@ -524,20 +611,35 @@ impl Gpu {
         }
         let count = state.removed.iter().filter(|v| **v).count();
         let progress = format!("{}/{}", count, level.stitches.len());
-        self.text(
-            &mut instances,
-            &progress,
-            [-0.13, -0.959],
-            pixel.min(aspect * 0.004),
-            aspect,
-        );
+        if menu.is_none() {
+            self.text(
+                &mut instances,
+                &progress,
+                [-0.13, -0.959],
+                pixel.min(aspect * 0.004),
+                aspect,
+            );
+        }
         let (reset, undo, language) = if russian {
             ("СБРОС", "НАЗАД", "ЯЗЫК")
         } else {
             ("RESET", "UNDO", "LANG")
         };
         let levels = if russian { "УРОВНИ" } else { "LEVELS" };
+        if menu.is_some() {
+            let px = 0.0025_f32.min(0.90 * aspect / (12. * 11.));
+            self.text(
+                &mut instances,
+                "THREADBLOOM",
+                [-0.95, 0.914 + 6. * px],
+                px,
+                aspect,
+            );
+        }
         for (i, label) in [reset, undo, levels, language].into_iter().enumerate() {
+            if menu.is_some() && i < 2 {
+                continue;
+            }
             let x = i as f32 * 0.5 - 0.75;
             instances.push(Instance {
                 position: [x, 0.914],
@@ -643,6 +745,32 @@ impl Gpu {
     }
 }
 // Original 5x7 interface glyphs.
+fn previews() -> &'static [[u32; 64]; LEVEL_COUNT] {
+    static PREVIEWS: std::sync::OnceLock<[[u32; 64]; LEVEL_COUNT]> = std::sync::OnceLock::new();
+    PREVIEWS.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let level = thread_core::builtin_level(i);
+            let mut sums = [[0u64; 4]; 64];
+            for stitch in &level.stitches {
+                let x = ((stitch.position[0] * 8.) as usize).min(7);
+                let y = ((stitch.position[1] * 8.) as usize).min(7);
+                let c = level.palette[stitch.color as usize];
+                let sum = &mut sums[y * 8 + x];
+                sum[0] += ((c >> 16) & 255) as u64;
+                sum[1] += ((c >> 8) & 255) as u64;
+                sum[2] += (c & 255) as u64;
+                sum[3] += 1;
+            }
+            sums.map(|s| {
+                if s[3] == 0 {
+                    return 0;
+                }
+                (((s[0] / s[3]) << 16) | ((s[1] / s[3]) << 8) | (s[2] / s[3])) as u32
+            })
+        })
+    })
+}
+
 fn glyph(c: char) -> [u8; 7] {
     match c {
         '0' => [14, 17, 19, 21, 25, 17, 14],
@@ -692,6 +820,10 @@ fn glyph(c: char) -> [u8; 7] {
         'Й' => [10, 4, 17, 19, 21, 25, 17],
         'Д' => [6, 10, 10, 10, 10, 31, 17],
         'Б' => [31, 16, 16, 30, 17, 17, 30],
+        'Ц' => [17, 17, 17, 17, 17, 31, 1],
+        'Ф' => [4, 14, 21, 21, 14, 4, 4],
+        'Ч' => [17, 17, 17, 15, 1, 1, 1],
+        'Ю' => [18, 21, 21, 29, 21, 21, 18],
         'Я' => [15, 17, 17, 15, 5, 9, 17],
         'Ы' => [17, 17, 17, 29, 21, 21, 29],
         'З' => [14, 17, 1, 6, 1, 17, 14],

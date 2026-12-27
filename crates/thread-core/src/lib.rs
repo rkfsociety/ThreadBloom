@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Stitch {
@@ -187,7 +188,7 @@ pub struct State {
     /// Stitch id to index, resolved once so dependency checks stay O(1).
     /// Duplicate ids keep the first occurrence, matching `.position()`.
     /// Kept out of equality and hashing: one level yields one identical map.
-    id_index: HashMap<u32, usize>,
+    id_index: Arc<HashMap<u32, usize>>,
 }
 
 impl PartialEq for State {
@@ -219,7 +220,7 @@ impl State {
             stacks: level.stacks(),
             removed: vec![false; level.stitches.len()],
             slots: vec![None; level.slots],
-            id_index,
+            id_index: Arc::new(id_index),
         }
     }
     pub fn won(&self) -> bool {
@@ -504,10 +505,14 @@ impl Thread {
     }
 }
 
-pub const LEVEL_COUNT: usize = 4;
+pub const LEVEL_COUNT: usize = 8;
 
 pub fn builtin_level(index: usize) -> Level {
     let source = match index {
+        7 => include_str!("../../../assets/levels/garden.json"),
+        6 => include_str!("../../../assets/levels/koi.json"),
+        5 => include_str!("../../../assets/levels/lantern.json"),
+        4 => include_str!("../../../assets/levels/harbor.json"),
         1 => include_str!("../../../assets/levels/leaf.json"),
         3 => include_str!("../../../assets/levels/butterfly.json"),
         2 => include_str!("../../../assets/levels/star.json"),

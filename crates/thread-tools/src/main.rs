@@ -2,6 +2,7 @@ use std::{env, fs, process};
 #[cfg(test)]
 use thread_core::solve;
 use thread_core::{solve_detailed, Level, SearchStatus, Stitch};
+mod original;
 
 fn read_level(path: &str) -> Result<Level, String> {
     let l: Level = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
@@ -103,6 +104,9 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
 }
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [cmd, design, output] if cmd == "original" => {
+            save(output, &original::generate(design)?)?;
+        }
         [cmd, file] if cmd == "validate" => { read_level(file)?; println!("Valid"); }
         [cmd, file] if cmd == "solve" => {
             let l = read_level(file)?;
@@ -152,7 +156,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             save(output, &l)?;
         }
-        _ => return Err("usage: thread-tools validate FILE | solve FILE | generate IMAGE OUTPUT SIZE [COLORS LAYERS] | analyze FILE BUDGET | edit INPUT OUTPUT OP ...".into()),
+        _ => return Err("usage: thread-tools validate FILE | solve FILE | original harbor|lantern|koi|garden OUTPUT | generate IMAGE OUTPUT SIZE [COLORS LAYERS] | analyze FILE BUDGET | edit INPUT OUTPUT OP ...".into()),
     }
     Ok(())
 }

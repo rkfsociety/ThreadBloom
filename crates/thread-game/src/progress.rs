@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use thread_core::LEVEL_COUNT;
+use thread_core::{Level, State, LEVEL_COUNT};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -9,6 +10,10 @@ pub struct Progress {
     pub unlocked: usize,
     pub russian: bool,
     pub tutorial_done: bool,
+    /// Settled rack taps in the current campaign level.
+    pub moves: Vec<usize>,
+    /// Unfinished or completed runs in other campaign levels.
+    pub saved_moves: BTreeMap<usize, Vec<usize>>,
 }
 impl Progress {
     pub fn complete(&mut self) {
@@ -26,8 +31,21 @@ impl Default for Progress {
             unlocked: 1,
             russian: true,
             tutorial_done: false,
+            moves: Vec::new(),
+            saved_moves: BTreeMap::new(),
         }
     }
+}
+
+pub fn replay(level: &Level, moves: &[usize]) -> Option<(State, Vec<State>)> {
+    let mut state = State::new(level);
+    let mut history = Vec::new();
+    for &i in moves {
+        let before = state.clone();
+        state.take(level, i).ok()?;
+        history.push(before);
+    }
+    Some((state, history))
 }
 pub fn load(directory: &Option<PathBuf>) -> Progress {
     let json = directory
@@ -46,7 +64,10 @@ pub fn save(directory: &Option<PathBuf>, progress: &Progress) {
     };
     if let Some(path) = directory {
         if std::fs::create_dir_all(path).is_ok() {
-            if let Err(e) = std::fs::write(path.join("progress.json"), json) {
+            let temporary = path.join("progress.tmp");
+            let result = std::fs::write(&temporary, json)
+                .and_then(|()| std::fs::rename(temporary, path.join("progress.json")));
+            if let Err(e) = result {
                 eprintln!("Could not save progress: {e}");
             }
         }
@@ -90,11 +111,14 @@ mod tests {
                 unlocked: 2,
                 russian: false,
                 tutorial_done: true,
+                moves: vec![0, 1],
+                saved_moves: BTreeMap::new(),
             },
         );
         let saved = load(&path);
         assert_eq!(saved.current, 1);
         assert!(!saved.russian && saved.tutorial_done);
+        assert_eq!(saved.moves, vec![0, 1]);
         std::fs::write(dir.join("progress.json"), r#"{"current":99,"unlocked":0}"#).unwrap();
         let old = load(&path);
         assert_eq!(old.current, 0);
@@ -104,5 +128,15 @@ mod tests {
         assert_eq!(load(&path).unlocked, 1);
         std::fs::remove_file(dir.join("progress.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn replay_rejects_invalid_moves_and_restores_history() {
+        let level = thread_core::builtin_level(0);
+        let (state, history) = replay(&level, &[0, 1, 8]).unwrap();
+        assert_eq!(history.len(), 3);
+        assert!(state.taken[8]);
+        assert!(replay(&level, &[0, 0]).is_none());
+        assert!(replay(&level, &[usize::MAX]).is_none());
     }
 }

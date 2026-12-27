@@ -22,6 +22,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Single-pointer taps, drag cancellation and 8,559 hit-test samples across three portrait dimensions.
 - [x] Undo, reset, tutorial, level selection, unlocks and local progress.
 - [x] Completion screen with next-level and replay actions.
+- [x] Guide the first three actual taps with highlighted cells. Save settled moves per campaign level and restore them when switching or restarting. The two-column picker shows previews and the current level.
 - [ ] Verify touch accuracy, system bars, back navigation and suspend/resume on physical devices.
 - Acceptance — finish every bundled level on at least two Android GPU families without unintended taps or lost progress.
 
@@ -39,7 +40,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 ## 4. Content production
 
 - [x] CLI image quantization, bottom-up layers, JSON editing and solver diagnostics.
-- [x] Four original levels with replayed solutions of 64, 72, 81 and 100 taps.
+- [x] Eight original levels with replayed solver solutions of 64, 72, 81 and five sets of 100 taps. Harbor, Lantern, Koi and Garden use procedural illustrations from the thread-tools original generator. Their gate counts increase from four to seven.
 - [x] Add Butterfly with three gates and a 10×10 rack.
 - [ ] Playtest the tutorial and tune difficulty from observed failures.
 - Acceptance — every shipped level validates and solves, with documented playtest results.
@@ -78,4 +79,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Distinguish locked rack cells with subdued materials and a visible mark. Preserve the existing shared touch geometry and rigid spool scale.
 - [x] Add a short deterministic completion effect and Android system click and haptic feedback on touch release. Feedback follows system settings and currently also occurs on rejected taps.
 - [x] Skip the spool render pass when no spools are visible. Collect mean and worst wall-clock intervals over 120 consecutive animated frames for pacing diagnostics.
+- [x] Audit the portrait screen on the Android 15 x86_64 emulator at 360×640, 720×1440 and 1080×2400. Enlarge the picture, retain the full fixed rack and five slots, brighten locked spool colors, and correct Cyrillic picker label alignment. Emulator screenshots cover layout and touch flow.
+- [x] Run the updated local Android smoke on an optimized x86_64 build. Guided Bloom completed all 64 taps, and Leaf loss, undo and resume passed. The local APK used a debug certificate for emulator testing.
 - [ ] Inspect release emulator screenshots and measure sustained frame pacing, memory and thermal behavior on physical low- and midrange devices. The 60 FPS target remains unverified on hardware.

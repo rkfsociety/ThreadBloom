@@ -36,7 +36,7 @@ struct Game {
 }
 impl Game {
     fn new(directory: Option<PathBuf>) -> Self {
-        let progress = progress::load(&directory);
+        let mut progress = progress::load(&directory);
         let mut level = builtin_level(progress.current);
         let mut custom = false;
         if let Some(candidate) = directory
@@ -50,16 +50,28 @@ impl Game {
             }
         }
         level.validate().expect("valid demo");
-        let state = State::new(&level);
-        let tutorial = if !progress.tutorial_done && !custom {
-            Some(0)
+        let (state, history) = if custom {
+            (State::new(&level), Vec::new())
+        } else {
+            progress::replay(&level, &progress.moves).unwrap_or_else(|| {
+                // Discard incompatible moves after a level revision.
+                progress.moves.clear();
+                (State::new(&level), Vec::new())
+            })
+        };
+        let tutorial = if !progress.tutorial_done
+            && !custom
+            && progress.current == 0
+            && progress.moves.len() < play::TUTORIAL_TAPS.len()
+        {
+            Some(progress.moves.len())
         } else {
             None
         };
         Self {
             level,
             state,
-            history: Vec::new(),
+            history,
             gpu: None,
             taps: TapTracker::default(),
             animation: None,
@@ -102,24 +114,62 @@ impl Game {
         if index >= self.progress.unlocked {
             return;
         }
-        self.progress.current = index;
+        if index == self.progress.current && !self.custom {
+            self.menu = false;
+            self.redraw();
+            return;
+        }
+        if index != self.progress.current {
+            self.progress.saved_moves.insert(
+                self.progress.current,
+                std::mem::take(&mut self.progress.moves),
+            );
+            self.progress.current = index;
+            self.progress.moves = self.progress.saved_moves.remove(&index).unwrap_or_default();
+        }
         self.level = builtin_level(index);
         self.custom = false;
         self.menu = false;
-        self.reset();
+        let (state, history) =
+            progress::replay(&self.level, &self.progress.moves).unwrap_or_else(|| {
+                self.progress.moves.clear();
+                (State::new(&self.level), Vec::new())
+            });
+        self.state = state;
+        self.history = history;
+        self.animation = None;
+        self.tutorial = (!self.progress.tutorial_done
+            && index == 0
+            && self.progress.moves.len() < play::TUTORIAL_TAPS.len())
+        .then_some(self.progress.moves.len());
         self.persist();
+        self.redraw();
     }
     fn reset(&mut self) {
         self.state = State::new(&self.level);
         self.history.clear();
         self.menu = false;
         self.animation = None;
+        if !self.custom {
+            self.progress.moves.clear();
+            if !self.progress.tutorial_done && self.progress.current == 0 {
+                self.tutorial = Some(0);
+            }
+            self.persist();
+        }
         self.redraw();
     }
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
             self.state = state;
             self.animation = None;
+            if !self.custom {
+                self.progress.moves.pop();
+                if self.tutorial.is_some() {
+                    self.tutorial = Some(self.progress.moves.len());
+                }
+                self.persist();
+            }
             self.redraw();
         }
     }
@@ -129,39 +179,37 @@ impl Game {
         }
     }
     fn click(&mut self, p: PhysicalPosition<f64>) {
-        if self.tutorial.is_some() {
-            self.advance_tutorial();
-            return;
-        }
         let Some(gpu) = &self.gpu else { return };
 
         let nx = 2. * p.x as f32 / gpu.config.width as f32 - 1.;
         let ny = 1. - 2. * p.y as f32 / gpu.config.height as f32;
-        if ny > 0.82 {
-            if nx < -0.5 {
-                self.reset();
-            } else if nx > 0.5 {
-                self.russian = !self.russian;
-                self.progress.russian = self.russian;
-                self.persist();
-                self.redraw();
-            } else if nx > 0.0 {
-                self.menu = !self.menu;
-                self.redraw();
-            } else {
-                self.undo();
+        if let Some(button) = play::toolbar_hit(nx, ny) {
+            if self.menu && button < 2 {
+                return;
+            }
+            match button {
+                0 => self.reset(),
+                1 => self.undo(),
+                2 => {
+                    self.menu = !self.menu;
+                    self.redraw();
+                }
+                3 => {
+                    self.russian = !self.russian;
+                    self.progress.russian = self.russian;
+                    self.persist();
+                    self.redraw();
+                }
+                _ => unreachable!(),
             }
             return;
         }
         if self.menu {
-            if nx.abs() < 0.45 {
-                for i in 0..LEVEL_COUNT {
-                    let y = 0.43 - i as f32 * 0.29;
-                    if (ny - y + 0.04).abs() < 0.14 {
-                        self.select_level(i);
-                        break;
-                    }
-                }
+            if play::menu_close_hit(nx, ny) {
+                self.menu = false;
+                self.redraw();
+            } else if let Some(i) = play::menu_hit(LEVEL_COUNT, nx, ny) {
+                self.select_level(i);
             }
             return;
         }
@@ -194,9 +242,18 @@ impl Game {
             return;
         }
         if let Some(i) = play::hit(&self.level, nx, ny) {
+            if self
+                .tutorial
+                .is_some_and(|step| play::TUTORIAL_TAPS[step] != i)
+            {
+                return;
+            }
             let before = self.state.clone();
             if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
                 self.history.push(before);
+                if !self.custom {
+                    self.progress.moves.push(i);
+                }
                 self.animation = Some(animation);
                 self.redraw();
             }
@@ -210,8 +267,14 @@ impl Game {
         };
         if animation.advance(&mut self.state, &self.level, aspect, dt) {
             self.animation = None;
+            if self.tutorial.is_some() {
+                self.advance_tutorial();
+            }
             if self.state.won() && !self.custom {
                 self.progress.complete();
+                self.persist();
+            }
+            if !self.custom {
                 self.persist();
             }
         }
@@ -384,14 +447,31 @@ mod tests {
     }
 
     #[test]
-    fn tutorial_clicks_advance_without_gpu() {
+    fn tutorial_advances_after_a_settled_move() {
         let mut game = host_game();
         game.tutorial = Some(0);
-        // Clicks during the tutorial only advance it; no GPU is needed.
         game.click(PhysicalPosition::new(0., 0.));
+        assert_eq!(game.tutorial, Some(0));
+        game.advance_tutorial();
         assert_eq!(game.tutorial, Some(1));
-        game.click(PhysicalPosition::new(0., 0.));
+        game.advance_tutorial();
         assert_eq!(game.tutorial, Some(2));
+        game.advance_tutorial();
+        assert!(game.tutorial.is_none() && game.progress.tutorial_done);
+    }
+
+    #[test]
+    fn guided_moves_are_legal_and_recoverable() {
+        let mut game = host_game();
+        for i in play::TUTORIAL_TAPS {
+            assert!(game.state.unlocked(&game.level, i));
+            game.state.take(&game.level, i).unwrap();
+            assert!(!game.state.lost(&game.level));
+        }
+        for i in (0..game.level.rack.len()).filter(|i| !play::TUTORIAL_TAPS.contains(i)) {
+            game.state.take(&game.level, i).unwrap();
+        }
+        assert!(game.state.won());
     }
 
     #[test]
