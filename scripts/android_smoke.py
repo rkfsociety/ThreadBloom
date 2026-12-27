@@ -3,6 +3,7 @@ from pathlib import Path
 import struct
 import subprocess
 import time
+import zipfile
 
 PACKAGE = "io.github.rkfsociety.threadbloom"
 OUT = Path("screens")
@@ -15,6 +16,30 @@ LAST_LAUNCH = b""
 
 def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=30)
+
+
+def install(apk, replace=False):
+    # Some adb builds exit 0 even when PackageManager refuses the APK
+    # (e.g. INSTALL_FAILED_NO_MATCHING_ABIS on an emulator whose ABI the
+    # APK does not carry), so require both "Success" and a visible package
+    # path before trusting any install.
+    args = ["install"]
+    if replace:
+        args.append("-r")
+    args.append(str(apk))
+    output = adb(*args).decode("utf-8", "replace").strip()
+    paths = adb("shell", "pm", "path", PACKAGE).decode("utf-8", "replace").strip()
+    if "Success" not in output or not paths:
+        raise RuntimeError(
+            f"{apk} was not installed: {output}; pm path: {paths or '(none)'}")
+
+
+def supports(machine, apk):
+    # Without this device's native libraries the launcher activity can never
+    # resolve; the workflow likewise limits the upgrade test to arm64-path
+    # releases, so keep both sides of that rule in agreement.
+    with zipfile.ZipFile(apk) as bundle:
+        return any(name.startswith(f"lib/{machine}/") for name in bundle.namelist())
 
 
 def tap(x, y, delay=1):
@@ -40,6 +65,7 @@ def _report(label, fn):
 
 def _dump_diagnostics():
     _report("am start output:", lambda: LAST_LAUNCH)
+    _report("pm path:", lambda: adb("shell", "pm", "path", PACKAGE))
     _report("pidof:", lambda: adb("shell", "pidof", PACKAGE))
 
     def activities_hits():
@@ -123,21 +149,27 @@ def main():
     OUT.mkdir(exist_ok=True)
     adb("shell", "wm", "size", "720x1440")
     adb("shell", "wm", "density", "280")
+    machine = adb("shell", "getprop", "ro.product.cpu.abi").decode().strip()
     previous = Path("previous/ThreadBloom.apk")
-    if previous.exists():
-        adb("install", str(previous))
+    if previous.exists() and not supports(machine, previous):
+        # The published release predates x86_64 JNI libs, so it cannot ever
+        # install here; the workflow marks this run "arm64 path" as well.
+        print(f"Previous APK lacks {machine} native libs; skipping upgrade test", flush=True)
+        previous = None
+    if previous is not None:
+        install(previous)
         start()
         check("before-upgrade-tutorial", True)
         for _ in range(3):
             tap(360, 750)
         check("before-upgrade", False)
-        adb("install", "-r", "ThreadBloom.apk")
+        install("ThreadBloom.apk", replace=True)
         start()
         check("after-upgrade", False)
         # Clear only the disposable emulator fixture for a new player.
         adb("shell", "pm", "clear", PACKAGE)
     else:
-        adb("install", "ThreadBloom.apk")
+        install("ThreadBloom.apk")
     start()
     check("tutorial", True)
     for _ in range(3):
