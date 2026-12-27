@@ -6,6 +6,11 @@ import time
 
 PACKAGE = "io.github.rkfsociety.threadbloom"
 OUT = Path("screens")
+# Cold start on the swiftshader x86_64 emulator can take well over a minute.
+# This budget is only consumed when the process never appears (a failing
+# run), so it stays far inside the 15-minute smoke job limit.
+PROCESS_TIMEOUT = 90
+LAST_LAUNCH = b""
 
 
 def adb(*args):
@@ -25,10 +30,31 @@ def capture():
     return raw[-w*h*4:]
 
 
-def wait_for_process(timeout=15):
+def _report(label, fn):
+    # Diagnostics must never mask the main failure.
+    try:
+        print(label, fn().decode("utf-8", "replace"), flush=True)
+    except Exception as exc:
+        print(f"{label} failed: {exc}", flush=True)
+
+
+def _dump_diagnostics():
+    _report("am start output:", lambda: LAST_LAUNCH)
+    _report("pidof:", lambda: adb("shell", "pidof", PACKAGE))
+
+    def activities_hits():
+        lines = adb("shell", "dumpsys", "activity", "activities")
+        return "\n".join(ln for ln in lines.decode("utf-8", "replace").splitlines()
+                         if PACKAGE in ln)[:4000] or b"(no threadbloom activities)"
+
+    _report("dumpsys threadbloom activities:", activities_hits)
+    _report("logcat:", lambda: adb("logcat", "-d", "-t", "200"))
+
+
+def wait_for_process(timeout=PROCESS_TIMEOUT):
     # `am start -W` can return while the process is still dying or starting;
     # a bare pidof right after start races that window. Poll until a PID
-    # shows up, dumping logcat for diagnosis if it never does.
+    # shows up, dumping diagnostics if it never does.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -38,11 +64,8 @@ def wait_for_process(timeout=15):
         if pid.strip():
             return pid.strip()
         time.sleep(1)
-    try:
-        print(adb("logcat", "-d", "-t", "200").decode("utf-8", "replace"), flush=True)
-    except Exception as exc:  # diagnostics must not mask the main failure
-        print(f"logcat dump failed: {exc}", flush=True)
-    raise RuntimeError(f"process {PACKAGE} did not appear within {timeout}s; logcat follows")
+    _dump_diagnostics()
+    raise RuntimeError(f"process {PACKAGE} did not appear within {timeout}s; diagnostics follow")
 
 
 def screen(name):
@@ -67,7 +90,8 @@ def check(name, modal):
 
 
 def start():
-    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    global LAST_LAUNCH
+    LAST_LAUNCH = adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
     time.sleep(4)
 
 

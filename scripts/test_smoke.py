@@ -23,9 +23,11 @@ class SmokeWaitTests(unittest.TestCase):
                 mock.patch.object(android_smoke.time, "monotonic",
                                   side_effect=[0.0, 99.0]), \
                 mock.patch.object(android_smoke.time, "sleep"):
-            with self.assertRaisesRegex(RuntimeError, "did not appear within 15s"):
+            with self.assertRaisesRegex(RuntimeError, f"did not appear within {android_smoke.PROCESS_TIMEOUT}s"):
                 android_smoke.wait_for_process()
         self.assertIn(("logcat", "-d", "-t", "200"), seen)
+        self.assertIn(("shell", "pidof", android_smoke.PACKAGE), seen)
+        self.assertIn(("shell", "dumpsys", "activity", "activities"), seen)
 
     def test_logcat_failure_does_not_mask_error(self):
         def fake_adb(*args):
@@ -37,7 +39,7 @@ class SmokeWaitTests(unittest.TestCase):
                 mock.patch.object(android_smoke.time, "monotonic",
                                   side_effect=[0.0, 99.0]), \
                 mock.patch.object(android_smoke.time, "sleep"):
-            with self.assertRaisesRegex(RuntimeError, "did not appear within 15s"):
+            with self.assertRaisesRegex(RuntimeError, f"did not appear within {android_smoke.PROCESS_TIMEOUT}s"):
                 android_smoke.wait_for_process()
 
 
