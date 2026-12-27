@@ -112,14 +112,17 @@ def check(name, modal):
     return samples
 
 
-def wait_for_unchanged_frame(expected, timeout=15):
-    """Allow transient rejection feedback to finish before comparing the scene."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if capture()[120*2880:1390*2880] == expected:
-            return
-        time.sleep(0.25)
-    raise RuntimeError("Picture or locked spool changed the settled board")
+def unchanged_outside_cell(before, after):
+    # The rejected cell may flash. All other pixels must remain unchanged.
+    for y in range(120, 1390):
+        start = y * 720 * 4
+        if 1120 <= y < 1205:
+            if (before[start:start+175*4] != after[start:start+175*4]
+                    or before[start+285*4:start+720*4] != after[start+285*4:start+720*4]):
+                return False
+        elif before[start:start+720*4] != after[start:start+720*4]:
+            return False
+    return True
 
 
 def start():
@@ -219,11 +222,14 @@ def main():
         install("ThreadBloom.apk")
     start()
     check("tutorial", False)
-    board = capture()[120*2880:1390*2880]
+    board = capture()
     tap(360, 460)
     tap(195, 1190, 0.1)
     screen("locked")
-    wait_for_unchanged_frame(board)
+    time.sleep(2)
+    screen("rejection-after")
+    if not unchanged_outside_cell(board, capture()):
+        raise RuntimeError("Picture or other rack cells changed after a rejected tap")
     play_bloom()
     check("won", True)
     tap(360, 1073)

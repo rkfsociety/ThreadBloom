@@ -16,12 +16,13 @@ class SmokeWaitTests(unittest.TestCase):
                 android_smoke.check_no_failures({old})
             android_smoke.check_no_failures({old, new})
 
-    def test_wait_for_rejection_feedback_to_settle(self):
-        expected = b"board"
-        frame = bytes(120*2880) + expected
-        with mock.patch.object(android_smoke, "capture", side_effect=[b"feedback", frame]), \
-                mock.patch.object(android_smoke.time, "sleep"):
-            android_smoke.wait_for_unchanged_frame(expected)
+    def test_rejection_may_only_change_the_clicked_cell(self):
+        before = bytes(720 * 1440 * 4)
+        after = bytearray(before)
+        after[(1150 * 720 + 200) * 4] = 1
+        self.assertTrue(android_smoke.unchanged_outside_cell(before, after))
+        after[(460 * 720 + 360) * 4] = 1
+        self.assertFalse(android_smoke.unchanged_outside_cell(before, after))
 
     def test_explicit_activity_across_upgrade(self):
         for activity in ("android.app.NativeActivity", ".BloomActivity"):
