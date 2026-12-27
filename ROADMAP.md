@@ -71,3 +71,11 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Resolve and explicitly launch the installed MAIN/LAUNCHER component for fresh starts, upgrades and resume. A package-only intent failed even with a correctly installed APK.
 - [x] Keep the rack visible under the compact tutorial. Android 15 Pixel 7 emulator build 1016 opened the campaign and imported Butterfly after the mobile GPU limit correction.
+
+## 7. Mobile visual refinement
+
+- [x] Refine spool lighting, wood grain, yarn highlights and stitch twist. Use a shared dark teal and warm brass palette for the board and controls.
+- [x] Distinguish locked rack cells with subdued materials and a visible mark. Preserve the existing shared touch geometry and rigid spool scale.
+- [x] Add a short deterministic completion effect and Android system click and haptic feedback on touch release. Feedback follows system settings and currently also occurs on rejected taps.
+- [x] Skip the spool render pass when no spools are visible. Collect mean and worst wall-clock intervals over 120 consecutive animated frames for pacing diagnostics.
+- [ ] Inspect release emulator screenshots and measure sustained frame pacing, memory and thermal behavior on physical low- and midrange devices. The 60 FPS target remains unverified on hardware.

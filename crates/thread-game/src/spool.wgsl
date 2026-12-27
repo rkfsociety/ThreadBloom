@@ -33,23 +33,27 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
 }
 @fragment fn fragment(v: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(v.normal);
-    let light = 0.47 + 0.53 * max(dot(n, normalize(vec3(-0.4, 0.7, -0.8))), 0.);
+    let key = max(dot(n, normalize(vec3(-0.45, 0.75, -0.85))), 0.);
+    let rim = pow(1. - abs(n.z), 3.);
+    let spec = pow(max(dot(n, normalize(vec3(-0.25, 0.35, -1.))), 0.), 24.);
+    let light = 0.39 + 0.61 * key;
     var color = v.tint.rgb;
-    if v.material.x>1.5 {color *= 0.28;} else if v.material.x < 0.5 {
-        let bevel = 0.95 + 0.05*sin(v.material.y*90.);
-        color = mix(color, vec3(1.), 0.11)*bevel;
-        if v.material.y > 0.8 { color += vec3(0.085); }
-        if v.material.y > 0.67 && v.material.y < 0.84 && n.y > 0.3 {color *= 0.38;}
+    if v.material.x > 1.5 {
+        color *= 0.22;
+    } else if v.material.x < 0.5 {
+        // Fine concentric grain on the wooden flanges.
+        let grain = sin(v.material.y * 115. + n.x * 2.);
+        color = mix(color, vec3(0.82, 0.52, 0.27), 0.16) * (0.95 + 0.05 * grain);
+        color += vec3(0.12, 0.085, 0.045) * spec;
+        if v.material.y > 0.8 { color += vec3(0.09, 0.065, 0.035); }
     } else {
-        let strand = v.material.y*96. + n.x*2.5;
-        let glint = pow(max(dot(n,normalize(vec3(-0.25,0.2,-1.))),0.),14.);
-        // The thread advances up the bobbin without moving any vertices.
+        let strand = v.material.y * 155. + n.x * 3.;
         let height = (v.material.y + 0.61) / 1.22;
         let coverage = 1. - smoothstep(v.fill, v.fill + 0.018, height);
-        let bare = color*0.68 + vec3(0.035*glint);
-        let yarn = color*(1.06 + 0.24*cos(strand)) + vec3(0.19*glint);
+        let bare = color * 0.48 + vec3(0.025);
+        let yarn = color * (1.05 + 0.19 * cos(strand))
+            + vec3(0.24, 0.20, 0.15) * spec + color * rim * 0.12;
         color = mix(bare, yarn, coverage);
-        // Matching bands on the bobbin and its stitches encode palette order.
         let band = v.material.y * 5. + v.pattern * 0.5;
         if abs(band - round(band)) < 0.16 && band > -0.5 && band < v.pattern + 0.5 {
             color = mix(color, vec3(0.055), 0.58);

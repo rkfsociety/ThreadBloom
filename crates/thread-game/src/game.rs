@@ -221,6 +221,8 @@ impl Game {
 struct App {
     game: Game,
     last_frame: Option<std::time::Instant>,
+    celebration: Option<std::time::Instant>,
+    pacing: play::FramePacing,
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -282,11 +284,32 @@ impl ApplicationHandler for App {
                 }
                 let now = std::time::Instant::now();
                 let continuous = self.last_frame.is_some();
-                let dt = self
+                let elapsed = self
                     .last_frame
                     .replace(now)
-                    .map_or(1. / 60., |last| (now - last).as_secs_f32().min(0.05));
+                    .map(|last| (now - last).as_secs_f32());
+                if continuous {
+                    if let Some((mean, worst)) = elapsed.and_then(|dt| self.pacing.sample(dt)) {
+                        eprintln!(
+                            "ThreadBloom frame pacing: mean {:.2} ms, worst {:.2} ms",
+                            mean * 1000.,
+                            worst * 1000.
+                        );
+                    }
+                }
+                let dt = elapsed.unwrap_or(1. / 60.).min(0.05);
+                let was_animating = self.game.animation.is_some();
                 self.game.tick(dt);
+                if was_animating && self.game.animation.is_none() && self.game.state.won() {
+                    self.celebration = Some(now);
+                }
+                let celebration = self.celebration.and_then(|start| {
+                    let t = (now - start).as_secs_f32() / 1.2;
+                    (t < 1.).then_some(t)
+                });
+                if celebration.is_none() {
+                    self.celebration = None;
+                }
                 if self.game.animation.is_none() {
                     self.last_frame = None;
                 }
@@ -302,13 +325,14 @@ impl ApplicationHandler for App {
                         russian: self.game.russian,
                         menu: self.game.menu.then_some(&self.game.progress),
                         tutorial: self.game.tutorial,
+                        celebration,
                         completion: (self.game.state.won()
                             && self.game.animation.is_none()
                             && !self.game.menu
                             && self.game.tutorial.is_none())
                         .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
                     });
-                    if animation.is_some() {
+                    if animation.is_some() || celebration.is_some() {
                         gpu.window.request_redraw();
                     }
                 }
@@ -328,6 +352,8 @@ pub fn run(android_app: android_activity::AndroidApp) {
     let mut app = App {
         game: Game::new(directory),
         last_frame: None,
+        celebration: None,
+        pacing: play::FramePacing::default(),
     };
     event_loop.run_app(&mut app).expect("event loop");
 }

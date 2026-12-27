@@ -43,8 +43,8 @@ struct Vertex {
         let q = vec2(cell.x+0.13*cell.y, max(abs(cell.y)-0.25,0.)*1.22);
         let d = dot(q,q);
         let light = sqrt(max(0.,1.-d));
-        let twist = 0.055*sin(cell.x*12.+cell.y*4.);
-        c = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.085*light*light);
+        let twist = 0.045*sin(cell.x*22.+cell.y*9.) + 0.025*sin(cell.x*39.-cell.y*12.);
+        c = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.12,0.10,0.075)*pow(light,4.);
         let band=p.x*3.4+in.pattern*0.5;
         if p.y < -0.78 && abs(band-round(band))<0.24 && band > -0.5 && band < in.pattern+0.5 {
             c *= 0.43;
@@ -57,7 +57,7 @@ struct Vertex {
         c = c*(0.6+0.52*sqrt(max(0.,1.-p.y*p.y)))+vec3(0.13*max(0.,1.-abs(p.y-0.25)*2.));
     } else if in.kind > 8.5 {
         c += vec3(0.085*p.y);
-        if p.y < -0.2 { c = vec3(0.08,0.115,0.39)+vec3(0.058*(1.+p.y)); }
+        if p.y < -0.2 { c = vec3(0.025,0.085,0.105)+vec3(0.025*(1.+p.y)); }
     } else if in.kind > 5.5 {
         let q = abs(p)-vec2(0.82,0.82);
         let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);
@@ -65,7 +65,7 @@ struct Vertex {
             if length(max(abs(p)-vec2(0.925),vec2(0.)))>0.075 {discard;}
         } else if edge>0.18 {discard;}
         if in.kind>7.5 {
-            c *= 0.98+0.04*sin(145.*p.x+sin(7.*p.y))+0.12*p.y;
+            c *= 0.98+0.025*sin(145.*p.x+sin(7.*p.y))+0.10*p.y;
             if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
         } else if in.kind>6.5 {
             c *= 0.98-0.35*smoothstep(0.03,0.18,edge)-0.09*p.y;

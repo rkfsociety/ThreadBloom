@@ -25,6 +25,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) menu: Option<&'a progress::Progress>,
     pub(crate) tutorial: Option<usize>,
     pub(crate) completion: Option<bool>,
+    pub(crate) celebration: Option<f32>,
 }
 pub(crate) struct Gpu {
     pub(crate) window: Arc<Window>,
@@ -171,7 +172,7 @@ impl Gpu {
                                 origin[0] + (letter * 6 + col) as f32 * pixel * 2. / aspect,
                                 origin[1] - row as f32 * pixel * 2.,
                             ],
-                            color: [1., 0.98, 0.96, 1.],
+                            color: [0.92, 0.85, 0.70, 1.],
                             shape: [5., pixel / aspect, pixel, 0.],
                         });
                     }
@@ -188,23 +189,24 @@ impl Gpu {
             menu,
             tutorial,
             completion,
+            celebration,
         } = scene;
         let mut instances = std::mem::take(&mut self.frame_instances);
         instances.clear();
         let (center, size) = self.layout();
         instances.push(Instance {
             position: [0., 0.],
-            color: [0.64, 0.68, 1., 1.],
+            color: [0.055, 0.12, 0.14, 1.],
             shape: [9., 1., 1., 0.],
         });
         instances.push(Instance {
             position: center,
-            color: [0.91, 0.44, 0.16, 1.],
+            color: [0.64, 0.36, 0.16, 1.],
             shape: [8., size[0] * 1.075, size[1] * 1.075, 0.],
         });
         instances.push(Instance {
             position: center,
-            color: [0.063, 0.069, 0.14, 1.],
+            color: [0.025, 0.045, 0.052, 1.],
             shape: [0., size[0], size[1], 0.],
         });
         let radius = size[0] * level.cell_size;
@@ -267,7 +269,7 @@ impl Gpu {
         let scale = (dy * 0.43).min(dx * aspect * 0.55);
         instances.push(Instance {
             position: [0., -0.568],
-            color: [0.105, 0.12, 0.42, 1.],
+            color: [0.045, 0.095, 0.105, 1.],
             shape: [6., 0.993, 0.39, 0.],
         });
         for (i, &id) in level.rack.iter().enumerate() {
@@ -276,12 +278,20 @@ impl Gpu {
             instances.push(Instance {
                 position,
                 color: if unlocked {
-                    [0.8, 0.96, 1., 1.]
+                    [0.16, 0.31, 0.30, 1.]
                 } else {
-                    [0.51, 0.61, 0.91, 1.]
+                    [0.075, 0.12, 0.13, 1.]
                 },
                 shape: [6., dx * 0.487, dy * 0.481, 0.],
             });
+            if !unlocked {
+                // A subdued central mark remains visible beneath locked spools.
+                instances.push(Instance {
+                    position: [position[0], position[1] - dy * 0.36],
+                    color: [0.19, 0.23, 0.23, 1.],
+                    shape: [6., dx * 0.12, dy * 0.025, 0.],
+                });
+            }
             if state.taken[i] {
                 continue;
             }
@@ -295,7 +305,7 @@ impl Gpu {
             });
             let mut color = rgb(level.palette[id as usize]);
             if !unlocked {
-                color[3] = 0.43
+                color[3] = 0.40
             }
             self.spool_scratch.push(Instance {
                 position,
@@ -308,7 +318,7 @@ impl Gpu {
             let mut position = play::slot(level, i);
             instances.push(Instance {
                 position,
-                color: [0.37, 0.40, 0.76, 1.],
+                color: [0.10, 0.19, 0.20, 1.],
                 shape: [7., (sy * 1.18 / aspect).min(0.16), sy * 1.16, 0.],
             });
             let Some(spool) = spool else { continue };
@@ -316,7 +326,7 @@ impl Gpu {
             let px = 0.0026_f32.min(aspect * 0.15 / (12. * remaining.len() as f32));
             instances.push(Instance {
                 position: [position[0], -0.15],
-                color: [0.085, 0.065, 0.29, 1.],
+                color: [0.025, 0.065, 0.075, 1.],
                 shape: [6., 0.099, 0.021, 0.],
             });
             self.text(
@@ -360,13 +370,13 @@ impl Gpu {
             state.removed.iter().filter(|v| **v).count() as f32 / level.stitches.len() as f32;
         instances.push(Instance {
             position: [0., 0.056],
-            color: [0.12, 0.1, 0.36, 1.],
+            color: [0.045, 0.10, 0.11, 1.],
             shape: [7., 0.52, 0.019, 0.],
         });
         if fraction > 0. {
             instances.push(Instance {
                 position: [-0.5 + 0.5 * fraction, 0.056],
-                color: [0.02, 0.85, 0.92, 1.],
+                color: [0.18, 0.72, 0.60, 1.],
                 shape: [6., 0.5 * fraction, 0.013, 0.],
             });
         }
@@ -396,7 +406,7 @@ impl Gpu {
         if let Some(progress) = menu {
             instances.push(Instance {
                 position: [0., 0.05],
-                color: [0.103, 0.114, 0.36, 1.],
+                color: [0.045, 0.10, 0.11, 1.],
                 shape: [5., 0.72, 0.67, 0.],
             });
             let label = if russian { "УРОВНИ" } else { "LEVELS" };
@@ -426,7 +436,7 @@ impl Gpu {
         if let Some(step) = tutorial {
             instances.push(Instance {
                 position: [0., 0.405],
-                color: [0.103, 0.114, 0.36, 1.],
+                color: [0.045, 0.10, 0.11, 1.],
                 shape: [5., 0.74, 0.25, 0.],
             });
             let label = if russian {
@@ -458,7 +468,7 @@ impl Gpu {
         {
             instances.push(Instance {
                 position: [0., 0.05],
-                color: [0.103, 0.114, 0.36, 1.],
+                color: [0.045, 0.10, 0.11, 1.],
                 shape: [5., 0.78, 0.53, 0.],
             });
             let title = if lost {
@@ -496,6 +506,22 @@ impl Gpu {
                 self.text(&mut instances, label, [-width / 2., y], scale, aspect);
             }
         }
+        if let Some(t) = celebration {
+            // Deterministic, short-lived motes around the finished embroidery.
+            for i in 0..28 {
+                let angle = i as f32 * 2.399963;
+                let distance = 0.12 + t * (0.32 + (i % 5) as f32 * 0.045);
+                let r = 0.012 * (1. - t);
+                instances.push(Instance {
+                    position: [
+                        center[0] + angle.cos() * distance / aspect,
+                        center[1] + angle.sin() * distance - 0.12 * t * t,
+                    ],
+                    color: [0.95, 0.66 + (i % 3) as f32 * 0.09, 0.30, 1. - t],
+                    shape: [2., r / aspect, r, 0.],
+                });
+            }
+        }
         let count = state.removed.iter().filter(|v| **v).count();
         let progress = format!("{}/{}", count, level.stitches.len());
         self.text(
@@ -515,7 +541,7 @@ impl Gpu {
             let x = i as f32 * 0.5 - 0.75;
             instances.push(Instance {
                 position: [x, 0.914],
-                color: [0.112, 0.135, 0.54, 1.],
+                color: [0.065, 0.16, 0.17, 1.],
                 shape: [6., 0.234, 0.056, 0.],
             });
             let scale = pixel.min(0.41 * aspect / (label.chars().count() as f32 * 12.));
@@ -578,7 +604,7 @@ impl Gpu {
             pass.set_vertex_buffer(0, self.instances.slice(..));
             pass.draw(0..6, 0..spool_start);
         }
-        {
+        if spool_start < instances.len() as u32 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Spools"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

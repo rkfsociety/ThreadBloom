@@ -127,6 +127,27 @@ impl Animation {
         }
     }
 }
+/// Wall-clock pacing of consecutive animated frames, excluding idle intervals.
+#[derive(Default)]
+pub struct FramePacing {
+    count: u32,
+    total: f32,
+    worst: f32,
+}
+impl FramePacing {
+    pub fn sample(&mut self, dt: f32) -> Option<(f32, f32)> {
+        self.count += 1;
+        self.total += dt;
+        self.worst = self.worst.max(dt);
+        if self.count < 120 {
+            return None;
+        }
+        let result = (self.total / self.count as f32, self.worst);
+        *self = Self::default();
+        Some(result)
+    }
+}
+
 /// Count only consecutive animated frames, never idle or suspended time.
 #[derive(Default)]
 pub struct Quality {
@@ -151,6 +172,17 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pacing_reports_measured_intervals_and_resets() {
+        let mut pacing = FramePacing::default();
+        for _ in 0..119 {
+            assert!(pacing.sample(0.01).is_none());
+        }
+        let (mean, worst) = pacing.sample(0.03).unwrap();
+        assert!((mean - 0.0101667).abs() < 0.00001);
+        assert_eq!(worst, 0.03);
+        assert!(pacing.sample(0.01).is_none());
+    }
     #[test]
     fn detail_ignores_spikes_and_recovers_after_sustained_fast_frames() {
         let mut q = Quality::default();

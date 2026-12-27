@@ -3,11 +3,23 @@ package io.github.rkfsociety.threadbloom;
 import android.app.NativeActivity;
 import android.os.Build;
 import android.view.View;
+import android.view.MotionEvent;
+import android.view.HapticFeedbackConstants;
+import android.view.SoundEffectConstants;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
 /** Keep the rack and toolbar clear of Android navigation and status bars. */
 public final class BloomActivity extends NativeActivity {
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+            View decor = getWindow().getDecorView();
+            // Android honors the user's system sound and vibration preferences.
+            decor.playSoundEffect(SoundEffectConstants.CLICK);
+            decor.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        }
+        return super.dispatchTouchEvent(event);
+    }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused) return;
