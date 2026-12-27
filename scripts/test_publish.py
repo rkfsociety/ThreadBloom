@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -246,7 +248,7 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.assertEqual([c for c in gh.calls if c[:3] == ("gh", "release", "upload")], [])
         self.assertEqual(deletes_of(gh.calls), [])
 
-    def test_digest_never_appears_raises_after_retries(self):
+    def test_digest_pending_exits_with_code_two_without_repair(self):
         gh = self.gh
         snapshots = {"count": 0}
 
@@ -264,9 +266,17 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
 
         self.gh = NeverMaturingProxy()
         budget = (0, 0)
+        stdout = io.StringIO()
         with patch.object(publish_release, "DIGEST_POLL_BACKOFF", budget):
-            with self.assertRaises(publish_release.DigestUnavailable):
-                self.run_main()
+            with contextlib.redirect_stdout(stdout):
+                with self.assertRaises(SystemExit) as ctx:
+                    self.run_main()
+        # A pending digest is a dedicated non-fatal outcome: exit code 2 with an
+        # explicit message, and neither repair nor deletion ever runs.
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn(
+            "digest still pending after polling; release asset remains draft/incomplete",
+            stdout.getvalue())
         # DigestUnavailable skips the repair pass entirely: main() runs verify()
         # exactly once, which takes one initial snapshot plus len(DIGEST_POLL_BACKOFF)
         # polls, and never re-uploads the asset.
@@ -275,6 +285,46 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         creates = [c for c in gh.calls if c[:3] == ("gh", "release", "create")]
         self.assertEqual(len(creates), 1)
         self.assertEqual([c for c in gh.calls if c[:3] == ("gh", "release", "upload")], [])
+        self.assertFalse(any(c[:3] == ("gh", "release", "edit") for c in gh.calls))
+        self.assertTrue(gh.releases["v1.2.0"]["draft"])
+
+    def test_asset_state_matures_on_second_retry_publishes_without_repair(self):
+        # Start from an existing draft whose single asset is still uploading.
+        self.gh.releases["v1.2.0"] = {"draft": True, "prerelease": False, "assets": [
+            {"id": 41, "name": "ThreadBloom.apk", "state": "uploading", "digest": GOOD_DIGEST}]}
+        gh = self.gh
+        states = {"count": 0}
+
+        class MaturingStateProxy:
+            """Delegate to FakeGitHub; the asset turns 'uploaded' on the 2nd read."""
+
+            def __call__(self, *args, check=True):
+                result = gh(*args, check=check)
+                if tuple(args)[:2] == ("gh", "api") and "--paginate" in args:
+                    states["count"] += 1
+                    if states["count"] >= 2:
+                        for rel in gh.releases.values():
+                            for asset in rel["assets"]:
+                                if asset["name"] == "ThreadBloom.apk":
+                                    asset["state"] = "uploaded"
+                return result
+
+        self.gh = MaturingStateProxy()
+        with patch.object(publish_release, "ASSET_STATE_POLL_BACKOFF", (0, 0, 0, 0)):
+            self.run_main()
+        # The state only reads 'uploaded' from the second snapshot onward, so a
+        # single-shot check would have triggered a destructive repair pass.
+        self.assertGreaterEqual(states["count"], 2)
+        rel = gh.releases["v1.2.0"]
+        self.assertFalse(rel["draft"])
+        self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
+        self.assertEqual(rel["assets"][0]["state"], "uploaded")
+        self.assertEqual(rel["assets"][0]["digest"], GOOD_DIGEST)
+        # Successful publication without any repair: nothing deleted, nothing
+        # re-uploaded, and no fresh create.
+        self.assertEqual(deletes_of(gh.calls), [])
+        self.assertEqual([c for c in gh.calls if c[:3] == ("gh", "release", "upload")], [])
+        self.assertEqual([c for c in gh.calls if c[:3] == ("gh", "release", "create")], [])
 
     def test_rerun_is_idempotent(self):
         # Start from an existing empty draft so the first run takes the upload path.

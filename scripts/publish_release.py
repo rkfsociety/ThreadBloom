@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,6 +15,12 @@ from release_version import parse_tag
 # this backoff schedule (~2.8 minutes total) instead of failing instantly;
 # tests may patch the schedule (zero waits disable the pause entirely).
 DIGEST_POLL_BACKOFF = (3, 3, 5, 5, 10, 10, 15, 15, 20, 20, 30, 30)
+
+# A freshly uploaded asset may briefly report state != 'uploaded'. Re-read the
+# release state on this schedule (up to 5 reads total) before treating a
+# non-uploaded asset as a real failure needing a destructive repair pass;
+# tests may patch the schedule (zero waits disable the pause entirely).
+ASSET_STATE_POLL_BACKOFF = (3, 3, 3, 3)
 
 
 class DigestUnavailable(RuntimeError):
@@ -103,15 +110,30 @@ def main():
             matches = [item for page in pages for item in page if item["tag_name"] == tag]
             if len(matches) != 1:
                 raise RuntimeError(f"Expected exactly one release {tag}, found {len(matches)}")
-            data = matches[0]
-            uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded"}
-            if uploaded != {name} or len(data["assets"]) != 1:
-                found = ", ".join(sorted(a["name"] for a in data["assets"])) or "nothing"
-                raise RuntimeError(
-                    f"Release {tag} must contain exactly one verified APK; found: {found}")
-            return data
+            return matches[0]
+
+        def state_ready(info):
+            uploaded = {a["name"] for a in info["assets"] if a["state"] == "uploaded"}
+            return uploaded == {name} and len(info["assets"]) == 1
 
         data = snapshot()
+        # GitHub may briefly report a fresh upload as not-yet-'uploaded': give it
+        # bounded retries with a short backoff instead of triggering an immediate
+        # destructive repair pass (delete + re-upload).
+        found = ""
+        for attempt in range(len(ASSET_STATE_POLL_BACKOFF) + 1):
+            if state_ready(data):
+                break
+            found = ", ".join(sorted(a["name"] for a in data["assets"])) or "nothing"
+            if attempt < len(ASSET_STATE_POLL_BACKOFF):
+                wait = ASSET_STATE_POLL_BACKOFF[attempt]
+                if wait > 0:
+                    time.sleep(wait)
+                data = snapshot()
+        if not state_ready(data):
+            raise RuntimeError(
+                f"Release {tag} must contain exactly one verified APK; found: {found}")
+
         local = digest
         remote = data["assets"][0].get("digest")
         for wait in DIGEST_POLL_BACKOFF:
@@ -137,8 +159,10 @@ def main():
         data = verify()
     except DigestUnavailable:
         # Digest latency is transient GitHub state, not a content problem:
-        # never trigger the repair rebuild for it.
-        raise
+        # leave the asset untouched (no delete, no re-upload) and exit with a
+        # dedicated code so the run can simply be repeated once the digest lands.
+        print("digest still pending after polling; release asset remains draft/incomplete")
+        sys.exit(2)
     except RuntimeError as exc:
         # One deterministic repair pass rebuilding the asset set from the local APK.
         print(f"Repairing draft {tag}: {exc}")
