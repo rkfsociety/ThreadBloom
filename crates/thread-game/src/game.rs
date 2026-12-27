@@ -745,7 +745,7 @@ impl ApplicationHandler for App {
 pub fn run(android_app: android_activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let directory = android_app.internal_data_path();
-    let event_loop = EventLoop::new()
+    let event_loop = EventLoop::builder()
         .with_android_app(android_app)
         .build()
         .expect("event loop");
