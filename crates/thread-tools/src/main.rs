@@ -104,6 +104,26 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
 }
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [cmd, count] if cmd == "stress" => {
+            let count = number(count)?;
+            if !(1..=1000).contains(&count) {
+                return Err("stress count must be 1..1000".into());
+            }
+            let designs = ["moonrise", "mushroom", "sailfish", "orchid"];
+            for seed in 1..=count {
+                let level = original::generate_with_seed(designs[(seed as usize - 1) % designs.len()], seed)?;
+                level.validate()?;
+                let path = solve_detailed(&level, 100_000)?.path.ok_or("uncertified generated level")?;
+                let mut state = thread_core::State::new(&level);
+                for index in path {
+                    state.take(&level, index)?;
+                }
+                if !state.won() {
+                    return Err(format!("replay failed for seed {seed}"));
+                }
+            }
+            println!("{count} generated levels validated, solved and replayed");
+        }
         [cmd, design, output] if cmd == "original" => {
             save(output, &original::generate(design)?)?;
         }

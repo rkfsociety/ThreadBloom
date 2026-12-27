@@ -86,13 +86,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 ## 8. Gameplay feedback and motion
 
-## 9. Campaign expansion
-
-- [x] Add Alpine Moon, Forest Toadstool, Sailfish and Orchid, generated from original procedural art in thread-tools. Each bundled rack is replayed by the core solver in workspace tests.
-- [x] Add paginated level selection and per-level progress indicators. Existing runs remain available for replay.
-- [ ] Inspect the new campaign and picker on Android screenshots and playtest difficulty progression.
-- [ ] Expand randomized generator stress testing and verify physical-device behavior.
-
 - [x] Ease rigid spool travel, show a short movement trail, animate yarn winding and falling fibers, and simulate thread in equal screen-space units.
 - [x] Mark legal moves with gold for immediate winding and teal for waiting. Highlight scarce slots, show occupancy and explain rejected rack taps.
 - [x] Keep the completed embroidery visible on the result screen, show the thread count, and reveal the board on level changes. Existing rules and save format are unchanged.
@@ -100,3 +93,11 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Extend the release emulator smoke to check Android ANR and crash events. Release publication remains gated on the signed APK smoke run.
 - [x] Signed APK emulator smoke passed in [run 52141568442](https://github.com/rkfsociety/ThreadBloom/actions/runs/52141568442). Reviewed the tutorial, in-flight spool, victory artwork and loss screenshots. Upgrade, undo, resume, resize and Activity recreation passed without app ANR or crash events.
 - [ ] Verify sustained frame pacing, memory and thermal behavior on physical devices. The 60 FPS target remains unverified on hardware.
+
+## 9. Campaign expansion
+
+- [x] Add Alpine Moon, Forest Toadstool, Sailfish and Orchid, generated from original procedural art in thread-tools. Each bundled rack is replayed by the core solver in workspace tests.
+- [x] Add paginated level selection and per-level progress indicators. Existing runs remain available for replay.
+- [ ] Inspect the new campaign and picker on Android screenshots and playtest difficulty progression.
+- [x] Run 100 seeded generated levels through validation, the solver and forced-winding replay. Android x86_64 check and Clippy pass.
+- [ ] Verify physical-device behavior.

@@ -44,6 +44,7 @@ cargo run -p thread-tools -- generate picture.png level.json 12 4 3
 cargo run -p thread-tools -- analyze level.json 100000
 cargo run -p thread-tools -- edit level.json edited.json link 2 1
 cargo run -p thread-tools -- original harbor harbor.json
+cargo run --release -p thread-tools -- stress 100
 ```
 
 Harbor, Lantern, Koi and Garden are original procedural pixel illustrations

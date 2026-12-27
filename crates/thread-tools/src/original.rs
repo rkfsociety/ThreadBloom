@@ -224,6 +224,10 @@ fn random(seed: &mut u32) -> u32 {
 }
 
 pub fn generate(design: &str) -> Result<Level, String> {
+    generate_with_seed(design, 0x9843a17)
+}
+
+pub fn generate_with_seed(design: &str, seed: u32) -> Result<Level, String> {
     let (name, palette) = match design {
         "harbor" => (
             "Dusk Harbor",
@@ -349,7 +353,7 @@ pub fn generate(design: &str) -> Result<Level, String> {
         stitches,
         obstacles,
     };
-    let mut seed = 0x9843a17u32;
+    let mut seed = if seed == 0 { 0x9843a17 } else { seed };
     let initial = level.rack.clone();
     for _ in 0..64 {
         level.rack.clone_from(&initial);
