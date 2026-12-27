@@ -296,6 +296,18 @@ def main():
     adb("shell", "am", "force-stop", PACKAGE)
     start()
     check("recreated", False)
+    # Open the campaign picker and exercise both pages on the actual surface.
+    tap(450, 62)
+    first_page = capture()
+    screen("levels-page-one")
+    tap(634, 1289)
+    second_page = capture()
+    screen("levels-page-two")
+    if first_page == second_page:
+        raise RuntimeError("Level picker did not advance to the second page")
+    tap(86, 1289)
+    screen("levels-page-return")
+    tap(360, 1289)
     check_no_failures(baseline)
 
 

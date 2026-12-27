@@ -734,11 +734,21 @@ impl Gpu {
                         color: [0.12, 0.24, 0.23, 1.],
                         shape: [6., 0.18, 0.075, 0.],
                     });
+                    let caption = match (russian, label) {
+                        (true, "<") => "НАЗАД",
+                        (true, _) => "ДАЛЕЕ",
+                        (false, "<") => "PREV",
+                        (false, _) => "NEXT",
+                    };
+                    let px = 0.003_f32.min(0.28 * aspect / (12. * caption.chars().count() as f32));
                     self.text(
                         &mut instances,
-                        if label == "<" { "PREV" } else { "NEXT" },
-                        [x - 0.13, -0.765],
-                        0.003,
+                        caption,
+                        [
+                            x - (caption.chars().count() as f32 * 6. - 1.) * px / aspect,
+                            -0.79 + 6. * px,
+                        ],
+                        px,
                         aspect,
                     );
                 }
