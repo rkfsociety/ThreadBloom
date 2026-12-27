@@ -10,7 +10,7 @@ cd android
 gradle :app:assembleDebug
 ```
 
-The debug APK is under app/build/outputs/apk/debug. Release builds require a separately configured signing key for distribution.
+The debug APK is under app/build/outputs/apk/debug. Release builds are unsigned by default. To sign GitHub Actions releases, configure the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Store the keystore securely and never commit it. The workflow removes its temporary copy after building.
 
 ## Custom levels on a debug installation
 

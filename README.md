@@ -14,7 +14,7 @@ cd android
 gradle :app:assembleDebug
 ```
 
-The debug APK is under android/app/build/outputs/apk/debug. GitHub Actions also builds an unsigned release APK. Distribution requires a separately managed signing key.
+The debug APK is under android/app/build/outputs/apk/debug. GitHub Actions also builds a release APK. It is unsigned unless the Android signing secrets are configured as described in android/README.md.
 
 ## Play
 

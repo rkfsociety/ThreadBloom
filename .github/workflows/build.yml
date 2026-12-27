@@ -43,8 +43,30 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
       - run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p thread-game --release --lib --locked
-      - run: gradle :app:assembleDebug :app:assembleRelease
+      - name: Prepare optional release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]]; then exit 0; fi
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "All four Android signing secrets are required." >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/threadbloom-release.jks"
+          echo "THREADBLOOM_KEYSTORE=$RUNNER_TEMP/threadbloom-release.jks" >> "$GITHUB_ENV"
+      - name: Build APKs
+        run: gradle :app:assembleDebug :app:assembleRelease
         working-directory: android
+        env:
+          THREADBLOOM_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          THREADBLOOM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          THREADBLOOM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/threadbloom-release.jks"
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug
@@ -52,7 +74,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: android-release-unsigned
+          name: android-release
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
   pages:
@@ -98,5 +120,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mv artifacts/android-debug/*.apk ThreadBloom-Android-debug.apk
-          mv artifacts/android-release-unsigned/*.apk ThreadBloom-Android-unsigned.apk
-          gh release create "$TAG" --verify-tag --generate-notes ThreadBloom-Android-debug.apk ThreadBloom-Android-unsigned.apk
+          mv artifacts/android-release/*.apk ThreadBloom-Android-release.apk
+          gh release create "$TAG" --verify-tag --generate-notes ThreadBloom-Android-debug.apk ThreadBloom-Android-release.apk
