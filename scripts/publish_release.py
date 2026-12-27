@@ -4,9 +4,17 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from release_version import parse_tag
+
+# GitHub computes release-asset digests asynchronously right after upload, so a
+# fresh asset can legitimately report digest=None. Poll a missing digest within
+# these bounds instead of failing instantly; tests may patch both module
+# attributes (an interval of 0 disables the pause entirely).
+DIGEST_POLL_ATTEMPTS = 10
+DIGEST_POLL_INTERVAL = 3.0
 
 
 def run(*args, check=True):
@@ -58,10 +66,12 @@ def main():
             return
         info = json.loads(existing.stdout)
         assets = info.get("assets", [])
-        already_good = (len(assets) == 1 and assets[0]["name"] == name
-                        and assets[0].get("digest") in (None, digest))
-        if already_good:
+        sole = len(assets) == 1 and assets[0]["name"] == name
+        remote = assets[0].get("digest") if sole else None
+        if sole and (remote == digest or remote is None):
             # A previous run already left exactly the verified APK; stay idempotent.
+            # A missing digest means GitHub is still computing it; verify() polls
+            # that to completion instead of treating it as a repair trigger.
             return
         if not info["isDraft"]:
             raise RuntimeError(
@@ -74,17 +84,32 @@ def main():
         run("gh", "release", "upload", tag, *files, "--clobber")
 
     def verify():
-        pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
-        matches = [item for page in pages for item in page if item["tag_name"] == tag]
-        if len(matches) != 1:
-            raise RuntimeError(f"Expected exactly one release {tag}, found {len(matches)}")
-        data = matches[0]
-        uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded"}
-        if uploaded != {name} or len(data["assets"]) != 1:
-            found = ", ".join(sorted(a["name"] for a in data["assets"])) or "nothing"
-            raise RuntimeError(
-                f"Release {tag} must contain exactly one verified APK; found: {found}")
+        def snapshot():
+            pages = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
+            matches = [item for page in pages for item in page if item["tag_name"] == tag]
+            if len(matches) != 1:
+                raise RuntimeError(f"Expected exactly one release {tag}, found {len(matches)}")
+            data = matches[0]
+            uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded"}
+            if uploaded != {name} or len(data["assets"]) != 1:
+                found = ", ".join(sorted(a["name"] for a in data["assets"])) or "nothing"
+                raise RuntimeError(
+                    f"Release {tag} must contain exactly one verified APK; found: {found}")
+            return data
+
+        data = snapshot()
         remote = data["assets"][0].get("digest")
+        polls = DIGEST_POLL_ATTEMPTS
+        while remote is None and polls > 0:
+            # Async digest computation: bounded retry, not an instant refusal.
+            polls -= 1
+            if DIGEST_POLL_INTERVAL > 0:
+                time.sleep(DIGEST_POLL_INTERVAL)
+            data = snapshot()
+            remote = data["assets"][0].get("digest")
+        if remote is None:
+            raise RuntimeError(
+                f"Uploaded APK digest unavailable for {tag} after {DIGEST_POLL_ATTEMPTS} polls")
         if remote != digest:
             raise RuntimeError(
                 f"Uploaded APK digest mismatch for {tag}: local {digest}, remote {remote}")

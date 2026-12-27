@@ -194,6 +194,72 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.assertFalse(any(c[:3] == ("gh", "release", "delete") for c in self.gh.calls))
         self.assertFalse(any(c[:3] == ("gh", "release", "edit") for c in self.gh.calls))
 
+    def test_digest_becomes_available_after_polls(self):
+        gh = self.gh
+        observations = {"count": 0}
+
+        class MaturingProxy:
+            """Delegate to FakeGitHub, hiding digests until the third snapshot."""
+
+            def __call__(self, *args, check=True):
+                result = gh(*args, check=check)
+                if tuple(args)[:2] == ("gh", "api") and "--paginate" in args:
+                    observations["count"] += 1
+                    if observations["count"] > 2:
+                        # GitHub finished computing the digest asynchronously.
+                        for rel in gh.releases.values():
+                            for asset in rel["assets"]:
+                                if asset.get("digest") is None:
+                                    asset["digest"] = GOOD_DIGEST
+                return result
+
+        self.gh = MaturingProxy()
+        with patch.object(publish_release, "DIGEST_POLL_INTERVAL", 0):
+            self.run_main()  # must not raise: bounded retry absorbs the late digest
+        rel = gh.releases["v1.2.0"]
+        self.assertFalse(rel["draft"])
+        self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
+        self.assertEqual(rel["assets"][0]["digest"], GOOD_DIGEST)
+        # A missing digest is "not ready yet", never a repair trigger: the single
+        # publication is the initial 'gh release create ... *files' (empty start
+        # takes the create branch in publish_release.py), and polling adds no
+        # follow-up upload.
+        creates = [c for c in gh.calls if c[:3] == ("gh", "release", "create")]
+        self.assertEqual(len(creates), 1)
+        self.assertTrue(any(a.endswith("ThreadBloom.apk") for a in creates[0]))
+        self.assertEqual([c for c in gh.calls if c[:3] == ("gh", "release", "upload")], [])
+        self.assertEqual(deletes_of(gh.calls), [])
+
+    def test_digest_never_appears_raises_after_retries(self):
+        gh = self.gh
+        snapshots = {"count": 0}
+
+        class NeverMaturingProxy:
+            """Delegate to FakeGitHub while keeping every digest permanently None."""
+
+            def __call__(self, *args, check=True):
+                result = gh(*args, check=check)
+                for rel in gh.releases.values():
+                    for asset in rel["assets"]:
+                        asset["digest"] = None
+                if tuple(args)[:2] == ("gh", "api") and "--paginate" in args:
+                    snapshots["count"] += 1
+                return result
+
+        self.gh = NeverMaturingProxy()
+        with patch.object(publish_release, "DIGEST_POLL_ATTEMPTS", 3), \
+                patch.object(publish_release, "DIGEST_POLL_INTERVAL", 0):
+            with self.assertRaisesRegex(RuntimeError, "digest unavailable"):
+                self.run_main()
+        # Each verify() does one initial snapshot plus DIGEST_POLL_ATTEMPTS retries;
+        # main() runs verify twice (second failure propagates), and digest=None
+        # never triggers a repair re-upload.
+        self.assertEqual(snapshots["count"], 2 * (3 + 1))
+        self.assertEqual(deletes_of(gh.calls), [])
+        creates = [c for c in gh.calls if c[:3] == ("gh", "release", "create")]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual([c for c in gh.calls if c[:3] == ("gh", "release", "upload")], [])
+
     def test_rerun_is_idempotent(self):
         # Start from an existing empty draft so the first run takes the upload path.
         self.gh.releases["v1.2.0"] = {"draft": True, "assets": []}

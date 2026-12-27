@@ -130,17 +130,22 @@ jobs:
         with:
           name: android-apk
       - name: Get last public APK for the upgrade test
+        id: previous_apk
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --pattern ThreadBloom.apk --dir previous
+          if ! gh release download --pattern ThreadBloom.apk --dir previous; then
+            echo '::warning::no previous public release or no ThreadBloom.apk asset found; skipping upgrade test' >&2
+            echo 'upgrade_test_skipped=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           for apk in ThreadBloom.apk previous/ThreadBloom.apk; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256 digest' > "$apk.signer"
           done
-          diff previous/ThreadBloom.apk.signer ThreadBloom.apk.signer
+          diff ThreadBloom.apk.signer previous/ThreadBloom.apk.signer
       - name: Verify previous APK composition before upgrade test
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.previous_apk.outputs.upgrade_test_skipped != 'true'
         run: |
           prev=previous/ThreadBloom.apk
           test -s "$prev"
