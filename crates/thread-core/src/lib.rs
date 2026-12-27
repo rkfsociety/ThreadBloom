@@ -321,6 +321,17 @@ impl Thread {
     }
 }
 
+pub const LEVEL_COUNT: usize = 3;
+
+pub fn builtin_level(index: usize) -> Level {
+    let source = match index {
+        1 => include_str!("../../../assets/levels/leaf.json"),
+        2 => include_str!("../../../assets/levels/star.json"),
+        _ => include_str!("../../../assets/levels/bloom.json"),
+    };
+    serde_json::from_str(source).expect("bundled level")
+}
+
 pub fn demo_level() -> Level {
     serde_json::from_str(include_str!("../../../assets/levels/bloom.json")).expect("bundled level")
 }
@@ -328,6 +339,14 @@ pub fn demo_level() -> Level {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn all_builtin_levels_solve() {
+        for index in 0..LEVEL_COUNT {
+            let level = builtin_level(index);
+            level.validate().unwrap();
+            assert!(solve(&level, 100_000).is_some(), "level {index}");
+        }
+    }
     #[test]
     fn demo_is_solvable() {
         let l = demo_level();

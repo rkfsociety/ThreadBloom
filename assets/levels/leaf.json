@@ -1,0 +1,179 @@
+{
+  "name": "Leaf",
+  "palette": [
+    7452821,
+    16106586,
+    15305630
+  ],
+  "spool_capacity": 4,
+  "slots": 3,
+  "stitches": [
+    {
+      "id": 0,
+      "position": [
+        0.5,
+        0.83
+      ],
+      "color": 0,
+      "length": 1,
+      "requires": []
+    },
+    {
+      "id": 1,
+      "position": [
+        0.5,
+        0.7
+      ],
+      "color": 1,
+      "length": 1,
+      "requires": [
+        0
+      ]
+    },
+    {
+      "id": 2,
+      "position": [
+        0.5,
+        0.57
+      ],
+      "color": 2,
+      "length": 1,
+      "requires": [
+        1
+      ]
+    },
+    {
+      "id": 3,
+      "position": [
+        0.5,
+        0.44
+      ],
+      "color": 0,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 4,
+      "position": [
+        0.5,
+        0.31
+      ],
+      "color": 1,
+      "length": 1,
+      "requires": [
+        3
+      ]
+    },
+    {
+      "id": 5,
+      "position": [
+        0.5,
+        0.18
+      ],
+      "color": 2,
+      "length": 1,
+      "requires": [
+        4
+      ]
+    },
+    {
+      "id": 6,
+      "position": [
+        0.37,
+        0.63
+      ],
+      "color": 0,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 7,
+      "position": [
+        0.63,
+        0.63
+      ],
+      "color": 1,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 8,
+      "position": [
+        0.29,
+        0.5
+      ],
+      "color": 2,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 9,
+      "position": [
+        0.71,
+        0.5
+      ],
+      "color": 0,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 10,
+      "position": [
+        0.32,
+        0.37
+      ],
+      "color": 1,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 11,
+      "position": [
+        0.68,
+        0.37
+      ],
+      "color": 2,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 12,
+      "position": [
+        0.4,
+        0.25
+      ],
+      "color": 0,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    },
+    {
+      "id": 13,
+      "position": [
+        0.6,
+        0.25
+      ],
+      "color": 1,
+      "length": 1,
+      "requires": [
+        2
+      ]
+    }
+  ],
+  "obstacles": []
+}

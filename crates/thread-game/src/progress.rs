@@ -1,0 +1,45 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use thread_core::LEVEL_COUNT;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    pub current: usize,
+    pub unlocked: usize,
+    pub russian: bool,
+    pub tutorial_done: bool,
+}
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            current: 0,
+            unlocked: 1,
+            russian: true,
+            tutorial_done: false,
+        }
+    }
+}
+pub fn load(directory: &Option<PathBuf>) -> Progress {
+    let json = directory
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p.join("progress.json")).ok());
+    let mut progress: Progress = json
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
+    progress.current = progress.current.min(progress.unlocked - 1);
+    progress
+}
+pub fn save(directory: &Option<PathBuf>, progress: &Progress) {
+    let Ok(json) = serde_json::to_string(progress) else {
+        return;
+    };
+    if let Some(path) = directory {
+        if std::fs::create_dir_all(path).is_ok() {
+            if let Err(e) = std::fs::write(path.join("progress.json"), json) {
+                eprintln!("Could not save progress: {e}");
+            }
+        }
+    }
+}

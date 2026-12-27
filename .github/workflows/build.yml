@@ -1,4 +1,4 @@
-name: Build and publish
+name: Android build and publish
 on:
   push:
     branches: [main]
@@ -20,49 +20,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo run -p thread-tools --locked -- validate assets/levels/bloom.json
       - run: cargo run -p thread-tools --locked -- solve assets/levels/bloom.json
-  windows:
-    needs: test
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build -p thread-game --release --locked
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: target/release/thread-game.exe
-          if-no-files-found: error
-  web:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Install matching wasm-bindgen
-        run: |
-          version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
-          cargo install wasm-bindgen-cli --version "$version" --locked
-      - run: cargo build -p thread-game --release --lib --target wasm32-unknown-unknown --locked
-      - name: Assemble site
-        run: |
-          mkdir -p dist/web/pkg dist/assets
-          cp web/index.html web/editor.html dist/web/
-          cp web/site-root.html dist/index.html
-          cp -r assets/levels dist/assets/
-          wasm-bindgen --target web --out-dir dist/web/pkg target/wasm32-unknown-unknown/release/thread_game.wasm
-          cd dist && zip -r ../threadbloom-web.zip .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web
-          path: threadbloom-web.zip
-      - uses: actions/configure-pages@v5
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-      - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        with:
-          path: dist
   android:
     needs: test
     runs-on: ubuntu-latest
@@ -75,7 +32,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -85,37 +41,47 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
       - run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p thread-game --release --lib --locked
-      - run: gradle :app:assembleDebug
+      - run: gradle :app:assembleDebug :app:assembleRelease
         working-directory: android
-      - run: gradle :app:assembleRelease
-        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: android-release-unsigned
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
   pages:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: web
+    needs: test
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Assemble level editor
+        run: |
+          mkdir -p dist/web dist/assets
+          cp web/editor.html dist/web/
+          cp web/site-root.html dist/index.html
+          cp -r assets/levels dist/assets/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - name: Deploy editor
         id: deployment
         uses: actions/deploy-pages@v4
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, web, android]
+    needs: android
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,13 +89,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Publish release
+      - name: Publish Android release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          mv artifacts/windows/thread-game.exe ThreadBloom-Windows.exe
-          mv artifacts/android/*.apk ThreadBloom-Android-debug.apk
+          mv artifacts/android-debug/*.apk ThreadBloom-Android-debug.apk
           mv artifacts/android-release-unsigned/*.apk ThreadBloom-Android-unsigned.apk
-          gh release create "$TAG" --verify-tag --generate-notes ThreadBloom-Windows.exe ThreadBloom-Android-debug.apk ThreadBloom-Android-unsigned.apk artifacts/web/threadbloom-web.zip
+          gh release create "$TAG" --verify-tag --generate-notes ThreadBloom-Android-debug.apk ThreadBloom-Android-unsigned.apk

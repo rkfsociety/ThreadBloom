@@ -1,6 +1,6 @@
 # Android build
 
-Install JDK 17, Gradle 8.9, Android SDK 35 and an NDK. Set ANDROID_HOME and ANDROID_NDK_HOME to the installed directories.
+Install JDK 17, Gradle 8.9, Android SDK 35 and NDK 27.2.12479018. Set ANDROID_HOME and ANDROID_NDK_HOME.
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
@@ -10,4 +10,14 @@ cd android
 gradle :app:assembleDebug
 ```
 
-The debug APK is under app/build/outputs/apk/debug. Release builds require a separately configured signing key for distribution through Google Play. CI creates an unsigned release APK.
+The debug APK is under app/build/outputs/apk/debug. Release builds require a separately configured signing key for distribution.
+
+## Custom levels on a debug installation
+
+Validate level.json with thread-tools first. On a device with adb and a debuggable installation, copy it into the app's internal data directory, then restart the app.
+
+```sh
+adb shell run-as io.github.rkfsociety.threadbloom sh -c 'cat > custom-level.json' < level.json
+```
+
+Remove custom-level.json with run-as to return to bundled levels. Production builds need an Android document picker for user-facing import.

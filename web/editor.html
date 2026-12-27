@@ -4,7 +4,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#151d24;color:#eee3ca;font:15px system-ui}main{max-width:1080px;margin:auto;padding:16px}header,section,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}button,input,select{background:#293640;color:inherit;border:1px solid #53616a;border-radius:6px;padding:8px;font:inherit}button{cursor:pointer}button.active{background:#755b2b;border-color:#f5c45a}canvas{width:100%;aspect-ratio:1;display:block;background:#303c45;touch-action:none;border-radius:8px}article{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px;margin-top:16px}aside{background:#202b33;padding:12px;border-radius:8px}label{display:block;margin:10px 0}input[type=number]{width:75px}#message{white-space:pre-wrap;color:#f5c45a}a{color:#f5c45a}@media(max-width:680px){article{grid-template-columns:1fr}}
 </style>
-<main><header><h1>ThreadBloom Editor</h1><section><a href="index.html">Игра / Game</a><button id="lang">RU / EN</button></section></header>
+<main><header><h1>ThreadBloom Editor</h1><section><button id="lang">RU / EN</button></section></header>
 <section id="modes"></section>
 <article><div><canvas id="board" width="800" height="800"></canvas><p id="message" role="status"></p></div>
 <aside>
@@ -17,7 +17,7 @@
 <div class="row"><button id="remove" data-i="remove"></button><button id="unlink" data-i="unlink"></button></div>
 <label><span data-i="selected"></span> <span id="selected">—</span></label>
 <label><span data-i="palette"></span> <input id="newcolor" type="color" value="#f5c45a"><button id="addcolor" data-i="add"></button></label>
-<div class="row"><button id="validate" data-i="validate"></button><button id="export" data-i="export"></button><button id="play" data-i="play"></button></div>
+<div class="row"><button id="validate" data-i="validate"></button><button id="export" data-i="export"></button></div>
 <label><span data-i="import"></span> <input id="file" type="file" accept=".json,application/json"></label>
 <button id="demo" data-i="demo"></button>
 </aside></article></main>
@@ -104,7 +104,7 @@ $("slots").onchange=()=>level.slots=Number($("slots").value);
 $("capacity").onchange=()=>level.spool_capacity=Number($("capacity").value);
 $("addcolor").onclick=()=>{level.palette.push(parseInt($("newcolor").value.slice(1),16));sync()};
 $("validate").onclick=check;
-$("play").onclick=()=>{if(!check())return;try{localStorage.setItem("threadbloom-level",JSON.stringify(level));location.href="index.html"}catch(e){msg(String(e))}};
+
 $("export").onclick=()=>{if(!check())return;const u=URL.createObjectURL(new Blob([JSON.stringify(level,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="level.json";a.click();URL.revokeObjectURL(u)};
 $("file").onchange=async e=>{try{const l=JSON.parse(await e.target.files[0].text());validate(l);level=l;selected=null;sync();check()}catch(err){msg(w().bad+": "+err.message)}};
 $("demo").onclick=()=>{if(demo){level=structuredClone(demo);selected=null;sync()}};
