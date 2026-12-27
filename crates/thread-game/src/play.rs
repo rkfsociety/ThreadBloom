@@ -72,15 +72,24 @@ pub fn menu_close_hit(x: f32, y: f32) -> bool {
     x.abs() < 0.43 && (y + 0.79).abs() < 0.075
 }
 
-pub fn toolbar_hit(x: f32, y: f32) -> Option<usize> {
+pub fn toolbar_hit(x: f32, y: f32, menu: bool) -> Option<usize> {
     if (y - 0.914).abs() > 0.056 {
         return None;
     }
-    (0..4).find(|&i| (x - (i as f32 * 0.5 - 0.75)).abs() <= 0.234)
+    if (x - 0.76).abs() <= 0.16 {
+        return Some(2);
+    }
+    if !menu {
+        return None;
+    }
+    [(-0.75, 0), (-0.25, 1), (0.25, 3)]
+        .into_iter()
+        .find_map(|(center, action)| ((x - center).abs() <= 0.20).then_some(action))
 }
 
 /// Presentation of a rack cell after the previous move has settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum MoveHint {
     Locked,
     Waiting,
@@ -89,6 +98,7 @@ pub enum MoveHint {
 }
 
 /// The same exposed bottom stitches used by the rules determine immediate winding.
+#[cfg(test)]
 pub fn winding_colors(level: &Level, state: &State) -> Vec<bool> {
     let mut colors = vec![false; level.palette.len()];
     for col in &state.stacks {
@@ -136,6 +146,7 @@ pub fn bottom_markers(level: &Level, state: &State) -> Vec<Option<BottomMarker>>
     markers
 }
 
+#[cfg(test)]
 pub fn move_hint(level: &Level, state: &State, colors: &[bool], i: usize) -> MoveHint {
     if !state.unlocked(level, i) {
         MoveHint::Locked
@@ -151,6 +162,7 @@ pub fn move_hint(level: &Level, state: &State, colors: &[bool], i: usize) -> Mov
     }
 }
 
+#[cfg(test)]
 pub fn slot_risk(state: &State) -> (usize, bool) {
     let occupied = state.slots.iter().filter(|s| s.is_some()).count();
     (occupied, occupied + 1 >= state.slots.len())
@@ -189,11 +201,19 @@ fn thread_point(p: [f32; 2], aspect: f32) -> [f32; 2] {
     [p[0] * aspect, p[1]]
 }
 
-fn bottom(l: &Level, i: usize) -> [f32; 2] {
-    [
-        (l.column(&l.stitches[i]) as f32 + 0.5) * l.cell_size,
-        1. - 0.5 * l.cell_size,
-    ]
+/// The exact rendered position of the exposed bottom cell, including gravity.
+pub fn bottom_position(level: &Level, i: usize, fall: f32, aspect: f32) -> [f32; 2] {
+    let (c, s) = layout(aspect);
+    let x = (level.column(&level.stitches[i]) as f32 + 0.5) * level.cell_size;
+    let y = 1. - (0.5 + fall) * level.cell_size;
+    [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]]
+}
+
+pub fn spool_scale(level: &Level, aspect: f32) -> f32 {
+    let [dx, dy] = cell(level);
+    (dy * 0.46)
+        .min(dx * aspect * 0.56)
+        .min(0.82 * aspect / level.slots as f32)
 }
 // Fixed simulation step for the wind thread so animation speed never depends
 // on the display refresh rate. Backlog beyond the cap is dropped, not replayed.
@@ -233,24 +253,30 @@ impl Animation {
         }
     }
 
-    fn advance_parallel(&mut self, aspect: f32, dt: f32, level: &Level) -> Option<usize> {
+    fn advance_parallel(
+        &mut self,
+        aspect: f32,
+        dt: f32,
+        level: &Level,
+        falls: &[f32],
+    ) -> Option<usize> {
         match &mut self.phase {
             Phase::Flight(_) => {
-                self.t = (self.t + dt.max(0.) / 0.34).min(1.);
+                self.t = (self.t + dt.max(0.) / 0.42).min(1.);
                 if self.t >= 1. {
                     self.phase = Phase::Waiting;
                     self.t = 0.;
                 }
             }
             Phase::Wind(i, thread) => {
-                self.t = (self.t + dt.max(0.) / 0.060).min(1.);
-                let [x, y] = bottom(level, *i);
-                let (c, s) = layout(aspect);
-                let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
+                self.t = (self.t + dt.max(0.) / 0.075).min(1.);
+                let fall = falls[level.column(&level.stitches[*i])];
+                let start = bottom_position(level, *i, fall, aspect);
                 let mut end = slot(level, self.target);
                 let angle = self.t * std::f32::consts::TAU;
-                end[0] += 0.043 * angle.sin() / aspect;
-                end[1] += 0.035 * angle.cos();
+                let scale = spool_scale(level, aspect);
+                end[0] += scale * 0.59 * angle.sin() / aspect;
+                end[1] += scale * (0.2 + 0.3 * angle.cos());
                 self.acc = (self.acc + dt.max(0.)).min(WIND_STEP * MAX_WIND_SUBSTEPS as f32);
                 let steps = (self.acc / WIND_STEP) as usize;
                 self.acc -= steps as f32 * WIND_STEP;
@@ -336,69 +362,64 @@ impl Animations {
         for fall in &mut self.falls {
             *fall = (*fall - dt.max(0.) / 0.060).max(0.);
         }
+        let mut completed = Vec::new();
         for (slot, animation) in self.slots.iter_mut().enumerate() {
             if let Some(a) = animation {
-                if let Some(i) = a.advance_parallel(aspect, dt, level) {
-                    if state.wind_at(level, i, slot) {
-                        self.falls[level.column(&level.stitches[i])] = 1.;
-                        events.push(Action::Wind(i, slot));
-                    }
+                if let Some(i) = a.advance_parallel(aspect, dt, level, &self.falls) {
+                    completed.push((i, slot));
                 }
             }
+        }
+        completed.sort_by_key(|&(i, _)| level.column(&level.stitches[i]));
+        for (i, slot) in completed {
+            if state.wind_at(level, i, slot) {
+                self.falls[level.column(&level.stitches[i])] = 1.;
+                events.push(Action::Wind(i, slot));
+            }
+        }
+        for (slot, animation) in self.slots.iter_mut().enumerate() {
             if state.slots[slot].is_none() {
                 *animation = None;
             }
         }
-        let mut reserved: std::collections::HashSet<usize> = self
+        // A winding round is a snapshot, not an independent search per slot.
+        // Flights and input still advance during the round.
+        if self
             .slots
             .iter()
             .flatten()
-            .filter_map(|a| {
-                if let Phase::Wind(i, _) = a.phase {
-                    Some(i)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for (slot, spool) in state.slots.iter().enumerate() {
-            let Some(spool) = spool else { continue };
-            if self.slots[slot]
+            .any(|a| matches!(a.phase, Phase::Wind(..)))
+        {
+            return;
+        }
+        let targets = state.winding_targets(level, |slot| {
+            self.slots[slot]
                 .as_ref()
-                .is_some_and(|a| !matches!(a.phase, Phase::Waiting))
-            {
-                continue;
-            }
-            let next = state
-                .stacks
-                .iter()
-                .filter_map(|col| col.last().copied())
-                .filter(|&i| {
-                    !reserved.contains(&i)
-                        && level.stitches[i].color == spool.color
-                        && state.exposed(level, i)
-                })
-                .min();
-            if let Some(i) = next {
-                reserved.insert(i);
-                let [x, y] = bottom(level, i);
-                let (c, s) = layout(aspect);
-                let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
-                self.slots[slot] = Some(Animation {
-                    phase: Phase::Wind(
-                        i,
-                        Thread::new(
-                            thread_point(start, aspect),
-                            thread_point(self::slot(level, slot), aspect),
-                            12,
-                        ),
+                .is_none_or(|a| matches!(a.phase, Phase::Waiting))
+        });
+        for (i, slot) in targets {
+            let fall = self.falls[level.column(&level.stitches[i])];
+            let start = bottom_position(level, i, fall, aspect);
+            self.slots[slot] = Some(Animation {
+                phase: Phase::Wind(
+                    i,
+                    Thread::new(
+                        thread_point(start, aspect),
+                        thread_point(self::slot(level, slot), aspect),
+                        12,
                     ),
-                    target: slot,
-                    t: 0.,
-                    acc: 0.,
-                });
-            } else {
-                self.slots[slot] = None;
+                ),
+                target: slot,
+                t: 0.,
+                acc: 0.,
+            });
+        }
+        for animation in &mut self.slots {
+            if animation
+                .as_ref()
+                .is_some_and(|a| matches!(a.phase, Phase::Waiting))
+            {
+                *animation = None;
             }
         }
     }
@@ -543,9 +564,11 @@ mod tests {
         }
         assert_eq!(menu_hit(thread_core::LEVEL_COUNT, 0., 0.), None);
         assert!(menu_close_hit(0., -0.79));
-        assert_eq!(toolbar_hit(0., 0.83), None);
-        for i in 0..4 {
-            assert_eq!(toolbar_hit(i as f32 * 0.5 - 0.75, 0.914), Some(i));
+        assert_eq!(toolbar_hit(0., 0.83, false), None);
+        assert_eq!(toolbar_hit(0.76, 0.914, false), Some(2));
+        for (x, action) in [(-0.75, 0), (-0.25, 1), (0.25, 3)] {
+            assert_eq!(toolbar_hit(x, 0.914, false), None);
+            assert_eq!(toolbar_hit(x, 0.914, true), Some(action));
         }
         for aspect in [360. / 640., 720. / 1440., 1080. / 2400.] {
             let ([_, y], [w, h]) = layout(aspect);
@@ -635,6 +658,36 @@ mod tests {
         }
     }
     #[test]
+    fn each_winding_thread_starts_at_its_actual_falling_column() {
+        let level = thread_core::builtin_level(3);
+        let state = State::new(&level);
+        let a = *state.stacks[0].last().unwrap();
+        let b = *state.stacks[11].last().unwrap();
+        let aspect = 0.5;
+        let left = bottom_position(&level, a, 0., aspect);
+        let right = bottom_position(&level, b, 0., aspect);
+        assert!(left[0] < right[0]);
+        assert_eq!(left[1], right[1]);
+        let raised = bottom_position(&level, a, 1., aspect);
+        assert_eq!(raised[0], left[0]);
+        assert!(raised[1] > left[1]);
+        let yarn = Thread::new(
+            thread_point(raised, aspect),
+            thread_point(slot(&level, 0), aspect),
+            12,
+        );
+        assert_eq!(yarn.particles[0].position, thread_point(raised, aspect));
+        for level_index in 0..thread_core::LEVEL_COUNT {
+            let level = thread_core::builtin_level(level_index);
+            let scale = spool_scale(&level, aspect);
+            assert_eq!(
+                spool_shape(0, scale, aspect, 0.)[..3],
+                spool_shape(1, scale, aspect, 1.)[..3]
+            );
+        }
+    }
+
+    #[test]
     fn concurrent_flights_wind_and_replay() {
         let level = thread_core::revision_one_level(0);
         let mut state = State::new(&level);
@@ -702,10 +755,10 @@ mod tests {
         let mut slow_animation = Animations::default();
         fast_animation.insert(Animation::begin(&mut fast, &level, 0).unwrap(), level.slots);
         slow_animation.insert(Animation::begin(&mut slow, &level, 0).unwrap(), level.slots);
-        for _ in 0..180 {
+        for _ in 0..240 {
             fast_animation.tick(&mut fast, &level, 0.5, 1. / 60.);
         }
-        for _ in 0..6 {
+        for _ in 0..8 {
             slow_animation.tick(&mut slow, &level, 0.5, 0.5);
         }
         assert!(fast_animation.is_none() && slow_animation.is_none());

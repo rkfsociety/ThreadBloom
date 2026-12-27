@@ -96,16 +96,15 @@ pub fn actions_from_moves(level: &Level, moves: &[usize]) -> Option<Vec<Action>>
     for &i in moves {
         state.activate(level, i).ok()?;
         actions.push(Action::Tap(i));
-        if level.parallel_winding {
-            loop {
-                let targets = state.wind_round(level);
-                if targets.is_empty() {
-                    break;
-                }
-                actions.extend(targets.into_iter().map(|(i, slot)| Action::Wind(i, slot)));
+        loop {
+            let targets = state.legacy_winding_targets(level);
+            if targets.is_empty() {
+                break;
             }
-        } else {
-            while let Some((i, slot)) = state.wind(level) {
+            for (i, slot) in targets {
+                if !state.wind_at(level, i, slot) {
+                    return None;
+                }
                 actions.push(Action::Wind(i, slot));
             }
         }

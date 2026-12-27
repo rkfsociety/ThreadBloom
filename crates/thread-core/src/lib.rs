@@ -42,6 +42,9 @@ pub struct Level {
     /// Wind each active slot once per round, reserving distinct columns.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub parallel_winding: bool,
+    /// Only immutable historical layouts use their original winding scheduler.
+    #[serde(skip)]
+    pub legacy_order: bool,
     /// Optional authored tap order. The solver replays it before accepting it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub witness: Vec<usize>,
@@ -367,20 +370,98 @@ impl State {
             || (i % w + 1 < w && self.taken.get(i + 1) == Some(&true))
             || self.taken.get(i + w) == Some(&true)
     }
-    /// Only active spools compete. File order breaks stitch ties, then lowest slot.
+    /// Scan the exposed bottom row in spatial order, regardless of the
+    /// order stitches were serialized in the level. Lowest slot breaks color ties.
     pub fn pending(&self, level: &Level) -> Option<(usize, usize)> {
-        self.stacks
-            .iter()
-            .filter_map(|col| {
-                let &i = col.last()?;
-                let slot = self.slots.iter().position(|v| {
-                    v.as_ref()
-                        .is_some_and(|p| p.color == level.stitches[i].color)
-                })?;
-                self.exposed(level, i).then_some((i, slot))
-            })
-            .min()
+        self.winding_targets(level, |_| true).into_iter().next()
     }
+
+    /// One target per available spool and per exposed column in a snapshot.
+    /// Both the solver and Android use this left-to-right scan.
+    pub fn winding_targets(
+        &self,
+        level: &Level,
+        available: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        if level.legacy_order {
+            return self.historical_targets(level, available);
+        }
+        let mut targets = Vec::new();
+        let mut assigned = vec![false; self.slots.len()];
+        for col in &self.stacks {
+            let Some(&i) = col.last() else { continue };
+            if !self.exposed(level, i) {
+                continue;
+            }
+            if let Some(slot) = self.slots.iter().enumerate().position(|(slot, spool)| {
+                available(slot)
+                    && !assigned[slot]
+                    && spool
+                        .as_ref()
+                        .is_some_and(|p| p.color == level.stitches[i].color)
+            }) {
+                assigned[slot] = true;
+                targets.push((i, slot));
+                if !level.parallel_winding {
+                    break;
+                }
+            }
+        }
+        targets
+    }
+    /// Historical scheduler for tap-only save migration and immutable old
+    /// layouts. Current campaign and imported levels use spatial winding.
+    pub fn legacy_winding_targets(&self, level: &Level) -> Vec<(usize, usize)> {
+        self.historical_targets(level, |_| true)
+    }
+
+    fn historical_targets(
+        &self,
+        level: &Level,
+        available: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        let mut targets = Vec::new();
+        if !level.parallel_winding {
+            if let Some(target) = self
+                .stacks
+                .iter()
+                .filter_map(|col| {
+                    let &i = col.last()?;
+                    let slot = self.slots.iter().enumerate().position(|(slot, v)| {
+                        available(slot)
+                            && v.as_ref()
+                                .is_some_and(|p| p.color == level.stitches[i].color)
+                    })?;
+                    self.exposed(level, i).then_some((i, slot))
+                })
+                .min()
+            {
+                targets.push(target);
+            }
+            return targets;
+        }
+        for (slot, spool) in self.slots.iter().enumerate() {
+            let Some(spool) = spool else { continue };
+            if !available(slot) {
+                continue;
+            }
+            if let Some(i) = self
+                .stacks
+                .iter()
+                .filter_map(|col| col.last().copied())
+                .filter(|&i| {
+                    level.stitches[i].color == spool.color
+                        && !targets.iter().any(|&(j, _)| i == j)
+                        && self.exposed(level, i)
+                })
+                .min()
+            {
+                targets.push((i, slot));
+            }
+        }
+        targets
+    }
+
     /// Already assigned, unwound pixels belong to active spools. Divide
     /// only the unreserved remainder among matching rack cells, rounding up.
     fn capacity(&self, level: &Level, color: u32) -> u32 {
@@ -463,26 +544,9 @@ impl State {
         }
         true
     }
-    /// Select all targets from the same board snapshot, in slot order.
-    /// The client uses the same slot and file-order tie breaks.
+    /// Commit the shared left-to-right snapshot in its original order.
     pub fn wind_round(&mut self, level: &Level) -> Vec<(usize, usize)> {
-        let mut targets = Vec::new();
-        for (slot, spool) in self.slots.iter().enumerate() {
-            let Some(spool) = spool else { continue };
-            let target = self
-                .stacks
-                .iter()
-                .filter_map(|col| col.last().copied())
-                .filter(|&i| {
-                    level.stitches[i].color == spool.color
-                        && !targets.iter().any(|&(j, _)| i == j)
-                        && self.exposed(level, i)
-                })
-                .min();
-            if let Some(i) = target {
-                targets.push((i, slot));
-            }
-        }
+        let targets = self.winding_targets(level, |_| true);
         for &(i, slot) in &targets {
             assert!(self.wind_at(level, i, slot));
         }
@@ -932,7 +996,9 @@ pub fn revision_one_level(index: usize) -> Level {
         2 => include_str!("../../../assets/revision-1-levels/star.json"),
         _ => include_str!("../../../assets/revision-1-levels/bloom.json"),
     };
-    serde_json::from_str(source).expect("bundled level")
+    let mut level: Level = serde_json::from_str(source).expect("bundled level");
+    level.legacy_order = true;
+    level
 }
 
 /// Layouts used by the first dense campaign.
@@ -949,7 +1015,9 @@ pub fn revision_two_level(index: usize) -> Level {
         10 => include_str!("../../../assets/revision-2-levels/sailfish.json"),
         _ => return builtin_level(index),
     };
-    serde_json::from_str(source).expect("valid revision-two level")
+    let mut level: Level = serde_json::from_str(source).expect("valid revision-two level");
+    level.legacy_order = true;
+    level
 }
 
 pub fn has_revision_two_layout(index: usize) -> bool {
@@ -970,7 +1038,9 @@ pub fn legacy_builtin_level(index: usize) -> Level {
         11 => include_str!("../../../assets/legacy-levels/orchid.json"),
         _ => return revision_one_level(index),
     };
-    serde_json::from_str(source).expect("valid legacy level")
+    let mut level: Level = serde_json::from_str(source).expect("valid legacy level");
+    level.legacy_order = true;
+    level
 }
 
 pub fn demo_level() -> Level {
@@ -1044,6 +1114,41 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    #[test]
+    fn spatial_winding_ignores_file_order_and_skips_mismatched_colors() {
+        let mut level = builtin_level(0);
+        level.parallel_winding = true;
+        level.stitches.reverse();
+        level.obstacles.clear();
+        for stitch in &mut level.stitches {
+            stitch.requires.clear();
+        }
+        let mut state = State::new(&level);
+        let bottom = |x: usize| *state.stacks[x].last().unwrap();
+        let (left, skip, right) = (bottom(0), bottom(1), bottom(2));
+        for stitch in &mut level.stitches {
+            stitch.color = 2;
+        }
+        level.stitches[left].color = 0;
+        level.stitches[right].color = 1;
+        state.slots[0] = Some(Spool {
+            color: 1,
+            used: 0,
+            capacity: 2,
+        });
+        state.slots[1] = Some(Spool {
+            color: 0,
+            used: 0,
+            capacity: 2,
+        });
+        assert_eq!(state.pending(&level), Some((left, 1)));
+        assert_eq!(state.wind_round(&level), vec![(left, 1), (right, 0)]);
+        assert!(!state.removed[skip]);
+        assert_ne!(state.stacks[0].last(), Some(&left));
+        assert_eq!(state.stacks[1].last(), Some(&skip));
+        assert!(state.winding_targets(&level, |_| true).is_empty());
     }
 
     #[test]

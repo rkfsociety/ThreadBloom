@@ -165,13 +165,14 @@ impl Game {
 
         let nx = 2. * p[0] as f32 / gpu.config.width as f32 - 1.;
         let ny = 1. - 2. * p[1] as f32 / gpu.config.height as f32;
-        if let Some(button) = play::toolbar_hit(nx, ny) {
-            if self.menu && button < 2 {
-                return;
-            }
+        if let Some(button) = play::toolbar_hit(nx, ny, self.menu) {
             match button {
                 0 => self.reset(),
-                1 => self.undo(),
+                1 => {
+                    self.menu = false;
+                    self.undo();
+                    self.redraw();
+                }
                 2 => {
                     self.menu = !self.menu;
                     self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;

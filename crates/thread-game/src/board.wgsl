@@ -44,7 +44,7 @@ struct Vertex {
             (0.065*sin(p.x*22.+p.y*9.) + 0.035*sin(p.x*39.-p.y*12.));
     }
     let light2 = light * light;
-    let shaded = texel.rgb*(0.46+0.61*light+twist+0.1*p.y)
-        + vec3(0.12,0.10,0.075)*light2*light2;
+    let shaded = texel.rgb*(0.72+0.34*light+twist-0.07*p.y)
+        + vec3(0.075,0.065,0.05)*light2*light2;
     return vec4(mix(texel.rgb*0.98,shaded,0.12+0.88*relief),1.);
 }

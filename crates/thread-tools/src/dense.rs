@@ -102,6 +102,7 @@ pub fn author(
         theme: theme.into(),
         difficulty: difficulty.into(),
         parallel_winding: true,
+        legacy_order: false,
         witness: vec![],
         rack: vec![0; 64],
         stitches,

@@ -389,6 +389,10 @@ def main():
     for cell in (0, 1, 2):
         tap(round(14.4 + (cell + 0.5) * 86.4), 891, 0)
     screen("parallel-flight")
+    for frame in range(10):
+        (OUT / f"winding-{frame:02d}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        time.sleep(0.06)
+    tap(634, 62)
     tap(90, 62)
     check("reset", False)
     play_bloom()
@@ -397,6 +401,7 @@ def main():
     tap(360, 1073)
     check("leaf", False)
     tap_and_settle(round(14.4 + 0.5 * 86.4), 891)
+    tap(634, 62)
     tap(270, 62)
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -431,7 +436,7 @@ def main():
     start()
     check("recreated", False)
     # Open the campaign picker and exercise both pages on the actual surface.
-    tap(450, 62)
+    tap(634, 62)
     first_page = capture()
     screen("levels-page-one")
     tap(634, 1289)

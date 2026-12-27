@@ -1,4 +1,4 @@
-"""Publish a verified Android artifact while preserving existing releases."""
+"""Publish a verified Android artifact, then prune older version releases."""
 import hashlib
 import json
 import os
@@ -152,7 +152,29 @@ def main():
     if verify()["draft"]:
         raise RuntimeError("Release is still a draft")
 
-    print(f"Published {tag}; existing releases and tags were preserved")
+    # Never prune on a failed upload or superseded build. Only old version
+    # releases/tags are eligible, never unrelated tags or future drafts.
+    if run("gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha").stdout.strip() != sha:
+        print("Skipping cleanup for superseded main commit")
+        return
+    version = parse_tag(tag)
+    releases = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
+    for item in (item for page in releases for item in page):
+        old = item["tag_name"]
+        old_version = parse_tag(old)
+        if old_version is not None and old_version < version:
+            run("gh", "release", "delete", old, "--yes", "--cleanup-tag")
+    tags = run("git", "ls-remote", "--tags", "origin").stdout.splitlines()
+    for line in tags:
+        ref = line.split()[-1]
+        if ref.endswith("^{}"):
+            continue
+        old = ref.removeprefix("refs/tags/")
+        old_version = parse_tag(old)
+        if old_version is not None and old_version < version:
+            # Release deletion may already have removed the tag.
+            run("git", "push", "origin", "--delete", old)
+    print(f"Published {tag}; pruned older version releases and tags")
 
 
 if __name__ == "__main__":

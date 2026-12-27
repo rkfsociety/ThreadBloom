@@ -52,12 +52,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Keep the offline browser editor separate from the Android build. No Pages deployment.
 - [x] Configure a persistent production keystore in GitHub Actions secrets.
 - [x] Android 14 emulator retained tutorial completion on an in-place upgrade from v0.3.0 to build 1015. That candidate was withheld after a separate Android 15 GPU limit failure.
-- Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Existing releases and version tags are preserved.
+- Acceptance — the latest release contains one installable production-signed APK, and an upgrade preserves progress. Only the current verified release and version tag remain.
 
 - [x] Add an Android emulator release gate for tutorial, blocked taps, win, loss, undo and resume. Inspect android-screens in the run for runtime evidence.
 - [x] Verify release digests and refuse to replace conflicting existing release or draft assets; mocked gh CLI tests cover publication and conflict handling.
 - [x] Poll for asynchronously computed asset digests and retain a tolerant CI previous-APK step that warns when the upgrade test is unavailable.
-- [x] Normalize digest case/prefix, use bounded polling and publish with explicit release notes. The publisher preserves existing releases, tags and conflicting draft assets.
+- [x] Normalize digest case/prefix, use bounded polling and publish with explicit release notes. The publisher preserves conflicting assets for the candidate release; release retention policy is superseded by section 14.
 
 ## 6. Next game iteration
 
@@ -112,7 +112,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Android 15 x86_64 emulator smoke passed with a locally debug-signed APK; inspected tutorial/victory and a 32×32 Orchid field at 360×640, including a four-slot state. A legacy-format progress fixture restored two saved levels and accepted the next Harbor tap on the emulator.
 - [ ] Verify readability, progression and performance on physical devices; the signed release smoke and in-place production upgrade remain CI gates.
 
-- [x] Preserve existing releases, tags and conflicting draft assets during publication; the release script refuses replacement instead of deleting external data.
+- [x] Protect the candidate release from conflicting assets; older version retention is superseded by section 14.
 
 ## 11. Dense campaign and parallel winding
 
@@ -142,3 +142,13 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Add a texture-backed dense board pipeline with per-column fall and winding controls.
 - [x] Filter stitch relief at small screen sizes and report animation frame intervals.
 - [ ] Inspect signed APK screenshots and measured frame pacing from the release workflow.
+
+## 14. Spatial winding and light visual redesign
+
+- [x] Share one spatial bottom-row selector between current campaign/solver and Android. Commit each round in left-to-right column order. Legacy layouts and tap-only history retain the historical scheduler.
+- [x] Correct the dense board winding control to address the bottom texel; anchor each moving thread to its rendered column, including gravity interpolation.
+- [x] Re-certify seven existing campaign solutions without altering any picture, palette, rack, queue, capacity, slot count or difficulty label.
+- [x] Replace dark gameplay surfaces with warm-white fabric, soft cotton shading, compact queue counts and uniform spool scale. Put reset, undo and language inside the menu, not on the gameplay surface.
+- [x] Capture a consecutive winding-frame sequence in the Android smoke workflow. Prune older semantic-version releases and tags only after the new public signed APK is verified.
+- [ ] Inspect actual Android screenshots and winding-frame sequence; visual acceptance remains open until reviewed.
+- [ ] Verify on physical Android hardware, including progress upgrade and smoothness.

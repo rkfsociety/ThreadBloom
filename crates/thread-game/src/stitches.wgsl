@@ -36,7 +36,7 @@ struct Vertex {
     var c = in.color.rgb;
     if in.kind < 0.5 {
         let grid = fract((p+1.)*28.)-0.5;
-        c *= 1.05 - 0.48*dot(grid,grid);
+        c *= 1.00 - 0.07*dot(grid,grid);
     } else if in.kind < 1.5 {
         // One pixel is one rounded loop of yarn.
         let cell = p;
@@ -46,7 +46,7 @@ struct Vertex {
         // Fade fine fibers below pixel size to avoid shimmering on dense art.
         let detail = 1. - smoothstep(0.10, 0.65, fwidth(p.x) + fwidth(p.y));
         let twist = detail * (0.065*sin(cell.x*22.+cell.y*9.) + 0.035*sin(cell.x*39.-cell.y*12.));
-        let shaded = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.12,0.10,0.075)*pow(light,4.);
+        let shaded = c*(0.72+0.34*light+twist+0.07*cell.y)+vec3(0.075,0.065,0.05)*pow(light,4.);
         let footprint = max(fwidth(p.x),fwidth(p.y));
         let relief = 1.-smoothstep(0.38,1.15,footprint);
         c = mix(c*0.98,shaded,0.12+0.88*relief);
@@ -61,18 +61,9 @@ struct Vertex {
         if d > 1. { discard; }
         let ring = smoothstep(0.71, 0.85, d);
         let grain = 0.06 * cos(atan2(p.y, p.x) * 32.);
-        c = mix(vec3(0.025,0.065,0.07), c*(0.9+grain+0.12*p.y), ring);
+        c = mix(vec3(0.59,0.51,0.46), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
         c *= 0.94 + 0.12*p.y + 0.012*sin(p.x*190.)*sin(p.y*160.);
-        // Small woven flower motifs along the outer edges.
-        let tile = vec2(abs(p.x)-0.91, fract((p.y+1.)*2.5)-0.5);
-        let q = tile * vec2(0.56, 1.);
-        let angle = atan2(q.y, q.x);
-        let petal = 0.038 + 0.013*cos(5.*angle);
-        let d = length(q);
-        let flower = 1. - smoothstep(petal-0.004, petal+0.004, d);
-        c = mix(c, c*0.76 + vec3(0.07,0.04,0.04), flower*0.65);
-        c = mix(c, vec3(0.85,0.69,0.43), 0.5*(1.-smoothstep(0.008,0.014,d)));
     } else if in.kind > 5.5 {
         let q = abs(p)-vec2(0.82,0.82);
         let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);
@@ -83,10 +74,10 @@ struct Vertex {
             c *= 0.98+0.025*sin(145.*p.x+sin(7.*p.y))+0.10*p.y;
             if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
         } else if in.kind>6.5 {
-            c *= 0.98-0.35*smoothstep(0.03,0.18,edge)-0.09*p.y;
+            c *= 0.99-0.09*smoothstep(0.03,0.18,edge)-0.025*p.y;
         } else {
-            c *= 1.+0.08*p.y-0.25*smoothstep(0.09,0.18,edge);
-            if p.y>0.84 {c+=vec3(0.11);}
+            c *= 1.+0.025*p.y-0.07*smoothstep(0.09,0.18,edge);
+            if p.y>0.84 {c+=vec3(0.025);}
         }
     }
     return vec4(c, in.color.a);

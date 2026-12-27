@@ -147,12 +147,14 @@ def prepare(name):
         while len(removed) < len(stitches):
             available = [col[-1] for col in stacks if col and
                          all(d in removed for d in dependencies[col[-1]])]
-            targets = []
-            for j, spool in enumerate(active):
-                if spool is None: continue
-                candidates = [i for i in available if colors[i] == spool[0]
-                              and all(i != other for other,_ in targets)]
-                if candidates: targets.append((min(candidates),j))
+            targets, assigned = [], set()
+            for i in available:
+                slot = next((j for j, spool in enumerate(active)
+                             if spool is not None and j not in assigned
+                             and colors[i] == spool[0]), None)
+                if slot is not None:
+                    targets.append((i, slot))
+                    assigned.add(slot)
             if targets:
                 for i,j in targets:
                     stacks[i%side].pop()

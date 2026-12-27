@@ -43,28 +43,28 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let key = max(dot(n, normalize(vec3(-0.45, 0.75, -0.85))), 0.);
     let rim = pow(1. - abs(n.z), 3.);
     let spec = pow(max(dot(n, normalize(vec3(-0.25, 0.35, -1.))), 0.), 24.);
-    let light = 0.39 + 0.61 * key;
-    var color = v.tint.rgb;
+    let light = 0.68 + 0.32 * key;
+    var color = mix(v.tint.rgb, vec3(0.95,0.89,0.83), 0.08);
     if v.material.x > 1.5 {
-        color *= 0.22;
+        color = vec3(0.35,0.27,0.21);
     } else if v.material.x < 0.5 {
-        // Fine concentric grain on the wooden flanges.
         let radius = length(v.local.xz);
         let grain = sin(radius * 115. + sin(v.local.x * 19.) * 1.4);
-        color = mix(color, vec3(0.82, 0.52, 0.27), 0.16) * (0.95 + 0.05 * grain);
-        color += vec3(0.12, 0.085, 0.045) * spec;
-        if v.material.y > 0.8 { color += vec3(0.09, 0.065, 0.035); }
+        color = vec3(0.90, 0.79, 0.66) * (0.98 + 0.025 * grain);
+        color += vec3(0.07, 0.055, 0.04) * spec;
     } else {
-        // The tint pattern carries the winding phase in its fractional part.
+        // Soft cotton helix and cross-twist, filtered at small pixel sizes.
         let angle = atan2(v.local.z, v.local.x);
-        let strand = v.material.y * 155. - angle * 1.7;
-        let detail = 1. - smoothstep(0.7, 3.0, fwidth(strand));
-        let height = (v.material.y + 0.61) / 1.22;
-        let coverage = 1. - smoothstep(v.fill, v.fill + 0.018, height);
-        let bare = color * 0.48 + vec3(0.025);
-        let yarn = color * (1.05 + 0.22 * cos(strand) * detail)
-            + vec3(0.24, 0.20, 0.15) * spec + color * rim * 0.12;
-        color = mix(bare, yarn, coverage);
+        let strand = v.material.y * 115. - angle * 2.;
+        let detail = 1. - smoothstep(0.8, 3.2, fwidth(strand));
+        let twist = cos(angle * 17. + v.material.y * 180.) * detail;
+        let fiber = (0.88 + 0.15 * cos(strand) * detail + 0.04 * twist);
+        let height = (v.material.y + 0.60) / 1.20;
+        let coverage = 1. - smoothstep(v.fill, v.fill + 0.045, height);
+        let ridge = exp(-pow((height-v.fill)*30.,2.));
+        color = color * fiber * (0.84 + 0.27*coverage)
+            + vec3(0.04,0.035,0.03)*ridge*detail
+            + color * rim * 0.08;
     }
-    return vec4(color * light * v.tint.a, 1.);
+    return vec4(color * light, 1.);
 }

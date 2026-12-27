@@ -55,11 +55,14 @@ class PublishTests(unittest.TestCase):
                 os.chdir(cwd)
         return calls
 
-    def test_publication_preserves_previous_releases_and_tags(self):
+    def test_publication_prunes_previous_releases_and_tags(self):
         calls = self.exercise()
         self.assertTrue(any(c[:3] == ("gh", "release", "edit") for c in calls))
-        self.assertFalse(any(c[:3] == ("gh", "release", "delete") for c in calls))
-        self.assertFalse(any(c[:2] == ("git", "push") for c in calls))
+        deletes = [c for c in calls if c[:3] == ("gh", "release", "delete")]
+        self.assertEqual(deletes, [("gh", "release", "delete", "v1.1.0", "--yes", "--cleanup-tag")])
+        self.assertLess(next(i for i,c in enumerate(calls) if c[:3] == ("gh", "release", "edit")),
+                        calls.index(deletes[0]))
+        self.assertTrue(any(c[:2] == ("git", "push") for c in calls))
 
     def test_invalid_asset_never_deletes(self):
         calls = self.exercise(valid=False)
@@ -326,7 +329,7 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
     def test_rerun_is_idempotent(self):
         # Start from an existing empty draft so the first run takes the upload path.
         self.gh.releases["v1.2.0"] = {"draft": True, "assets": []}
-        # Seed an old published release that must remain after publication.
+        # Seed an old published release that must be pruned once.
         self.gh.releases["v1.1.0"] = {"draft": False, "assets": [
             {"id": 5, "name": "ThreadBloom-1.1.0.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
         self.run_main()
@@ -334,7 +337,7 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         rel = self.gh.releases["v1.2.0"]
         self.assertEqual([a["name"] for a in rel["assets"]], ["ThreadBloom.apk"])
         releases_deleted = [c for c in self.gh.calls if c[:3] == ("gh", "release", "delete")]
-        self.assertEqual(releases_deleted, [])
+        self.assertEqual(releases_deleted, [("gh", "release", "delete", "v1.1.0", "--yes", "--cleanup-tag")])
         uploads = [c for c in self.gh.calls if c[:3] == ("gh", "release", "upload")]
         self.assertEqual(len(uploads), 1)
 
@@ -373,8 +376,8 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.assertIn("v1.2.0", note)
         self.assertIn("SHA-256:", note)
 
-    def test_publication_keeps_all_previous_releases(self):
-        # Published, draft and prerelease versions all remain untouched.
+    def test_publication_prunes_all_previous_semantic_releases(self):
+        # Older semantic release versions are pruned only after successful publication.
         self.gh.releases["v1.1.0"] = {"draft": False, "prerelease": False, "assets": [
             {"id": 31, "name": "ThreadBloom-1.1.0.apk", "state": "uploaded",
              "digest": STALE_DIGEST}]}
@@ -383,11 +386,9 @@ class DraftReleaseRecoveryTests(unittest.TestCase):
         self.gh.releases["v0.0.2"] = {"draft": False, "prerelease": True, "assets": [
             {"id": 33, "name": "beta.apk", "state": "uploaded", "digest": STALE_DIGEST}]}
         self.run_main()
-        self.assertIn("v0.0.1", self.gh.releases)
-        self.assertIn("v0.0.2", self.gh.releases)
-        self.assertIn("v1.1.0", self.gh.releases)
+        self.assertEqual(set(self.gh.releases), {"v1.2.0"})
         releases_deleted = [c for c in self.gh.calls if c[:3] == ("gh", "release", "delete")]
-        self.assertEqual(releases_deleted, [])
+        self.assertEqual({c[3] for c in releases_deleted}, {"v0.0.1", "v0.0.2", "v1.1.0"})
 
 
 if __name__ == "__main__":

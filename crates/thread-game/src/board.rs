@@ -123,9 +123,10 @@ impl Board {
             let mut put = |x: usize, y: usize, i: usize, locked: bool| {
                 let c = crate::renderer::rgb(level.palette[level.stitches[i].color as usize]);
                 let offset = (y * SIDE as usize + x) * 4;
-                let shade = if locked { 0.42 } else { 1. };
+                let shade = if locked { 0.80 } else { 1. };
                 for (k, channel) in c.iter().take(3).enumerate() {
-                    self.pixels[offset + k] = (channel * shade * 255.).round() as u8;
+                    self.pixels[offset + k] =
+                        ((channel * shade + if locked { 0.12 } else { 0. }) * 255.).round() as u8;
                 }
                 self.pixels[offset + 3] = 255;
             };
@@ -178,8 +179,7 @@ impl Board {
             for a in animations.iter().flatten() {
                 if let Phase::Wind(i, _) = a.phase {
                     let x = level.column(&level.stitches[i]);
-                    let height = state.stacks[x].len().saturating_sub(1);
-                    let row = side - 1 - height;
+                    let row = side - 1;
                     controls[x * 4 + 1] = (row + 1) as u8;
                     controls[x * 4 + 2] = ((1. - a.t * a.t).clamp(0., 1.) * 255.).round() as u8;
                 }
