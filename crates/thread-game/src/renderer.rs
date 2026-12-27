@@ -24,7 +24,6 @@ pub(crate) struct Scene<'a> {
     pub(crate) russian: bool,
     pub(crate) menu: Option<&'a progress::Progress>,
     pub(crate) tutorial: Option<usize>,
-    pub(crate) available: &'a [bool],
     pub(crate) completion: Option<bool>,
 }
 pub(crate) struct Gpu {
@@ -161,7 +160,7 @@ impl Gpu {
                                 origin[0] + (letter * 6 + col) as f32 * pixel * 2. / aspect,
                                 origin[1] - row as f32 * pixel * 2.,
                             ],
-                            color: [0.88, 0.82, 0.68, 1.],
+                            color: [1., 0.98, 0.96, 1.],
                             shape: [5., pixel / aspect, pixel, 0.],
                         });
                     }
@@ -177,86 +176,153 @@ impl Gpu {
             russian,
             menu,
             tutorial,
-            available,
             completion,
         } = scene;
         let (center, size) = self.layout();
-        let mut instances = vec![Instance {
-            position: center,
-            color: [0.20, 0.24, 0.27, 1.],
-            shape: [0., size[0], size[1], 0.],
-        }];
-        for obstacle in &level.obstacles {
-            if state.obstacle_open(level, obstacle) {
-                continue;
-            }
-            let r = &obstacle.rect;
-            instances.push(Instance {
-                position: self.point([r[0] + r[2] / 2., r[1] + r[3] / 2.]),
-                color: [0.32, 0.29, 0.25, 1.],
-                shape: [3., size[0] * r[2], size[1] * r[3], 0.],
-            });
-        }
-        let radius = size[0] * (0.8 / (level.stitches.len().max(1) as f32).sqrt()).min(0.10);
-        // Equal pixel dimensions on both axes.
+        let mut instances = vec![
+            Instance {
+                position: [0., 0.],
+                color: [0.64, 0.68, 1., 1.],
+                shape: [9., 1., 1., 0.],
+            },
+            Instance {
+                position: center,
+                color: [0.91, 0.44, 0.16, 1.],
+                shape: [8., size[0] * 1.075, size[1] * 1.075, 0.],
+            },
+            Instance {
+                position: center,
+                color: [0.063, 0.069, 0.14, 1.],
+                shape: [0., size[0], size[1], 0.],
+            },
+        ];
+        let radius = size[0] * level.cell_size;
         let aspect = self.config.width as f32 / self.config.height as f32;
-        for (i, stitch) in level.stitches.iter().enumerate() {
-            if state.removed[i] {
-                continue;
-            }
-            let mut color = rgb(level.palette[stitch.color as usize]);
-            if !available[i] {
-                for channel in &mut color[..3] {
-                    *channel *= 0.52;
+        // A column is ordered top to bottom. Only the column whose lowest
+        // pixel was consumed interpolates from its old height.
+        let gates: Vec<_> = level
+            .obstacles
+            .iter()
+            .filter(|o| !state.obstacle_open(level, o))
+            .collect();
+        for (x, col) in state.stacks.iter().enumerate() {
+            let fall = match animation {
+                Some(Animation {
+                    phase: Phase::Fall(j),
+                    t,
+                    ..
+                }) if *j == x => 1. - t * t,
+                _ => 0.,
+            };
+            for (height, &i) in col.iter().rev().enumerate() {
+                let stitch = &level.stitches[i];
+                let pos = self.point([
+                    (x as f32 + 0.5) * level.cell_size,
+                    1. - (height as f32 + 0.5 + fall) * level.cell_size,
+                ]);
+                let mut color = rgb(level.palette[stitch.color as usize]);
+                let locked = gates.iter().any(|o| o.covers(stitch.position));
+                if locked {
+                    for c in &mut color[..3] {
+                        *c *= 0.42;
+                    }
+                }
+                let r = match animation {
+                    Some(Animation {
+                        phase: Phase::Wind(j, _),
+                        t,
+                        ..
+                    }) if *j == i => radius * (1. - t * t),
+                    _ => radius,
+                };
+                instances.push(Instance {
+                    position: pos,
+                    color,
+                    shape: [1., r, r * aspect, stitch.color as f32],
+                });
+                if locked {
+                    instances.push(Instance {
+                        position: pos,
+                        color: [0.53, 0.59, 1., 0.75],
+                        shape: [3., r, r * aspect * 0.18, 0.],
+                    });
                 }
             }
-            instances.push(Instance {
-                position: self.point(stitch.position),
-                color,
-                shape: [1., radius, radius * aspect, stitch.color as f32],
-            });
         }
         let lost = animation.is_none() && state.lost(level);
         let modal = menu.is_some() || tutorial.is_some() || completion.is_some() || lost;
         let mut spool_instances = Vec::with_capacity(level.rack.len() + level.slots);
-        let rows = level.rack.len().div_ceil(level.columns);
-        let scale = (0.235 / rows as f32)
-            .min(0.112)
-            .min(0.88 * aspect / level.columns as f32);
+        let [dx, dy] = play::cell(level);
+        let scale = (dy * 0.43).min(dx * aspect * 0.55);
+        instances.push(Instance {
+            position: [0., -0.568],
+            color: [0.105, 0.12, 0.42, 1.],
+            shape: [6., 0.993, 0.39, 0.],
+        });
         for (i, &id) in level.rack.iter().enumerate() {
             let position = play::rack(level, i);
             let unlocked = state.unlocked(level, i);
             instances.push(Instance {
                 position,
                 color: if unlocked {
-                    [0.145, 0.19, 0.205, 1.]
+                    [0.8, 0.96, 1., 1.]
                 } else {
-                    [0.04, 0.055, 0.065, 1.]
+                    [0.51, 0.61, 0.91, 1.]
                 },
-                shape: [5., scale / aspect, scale * 1.1, 0.],
+                shape: [6., dx * 0.487, dy * 0.481, 0.],
             });
             if state.taken[i] {
                 continue;
             }
+            instances.push(Instance {
+                position: [
+                    position[0] + scale * 0.08 / aspect,
+                    position[1] - scale * 0.72,
+                ],
+                color: [0.048, 0.034, 0.2, 0.42],
+                shape: [2., scale * 1.12 / aspect, scale * 0.55, 0.],
+            });
             let mut color = rgb(level.palette[id as usize]);
             if !unlocked {
-                color[3] = 0.36
+                color[3] = 0.43
             }
             spool_instances.push(Instance {
                 position,
                 color,
-                shape: [id as f32, scale / aspect, scale, 0.65],
+                shape: [
+                    id as f32,
+                    (dx * 0.47).min(scale * 1.24 / aspect),
+                    scale * if unlocked { 1. } else { 0.62 },
+                    0.5,
+                ],
             });
         }
-        let sy = 0.11_f32.min(0.85 * aspect / level.slots as f32);
+        let sy = 0.068_f32.min(0.85 * aspect / level.slots as f32);
         for (i, spool) in state.slots.iter().enumerate() {
             let mut position = play::slot(level, i);
             instances.push(Instance {
                 position,
-                color: [0.105, 0.125, 0.14, 1.],
-                shape: [5., sy / aspect, sy * 1.12, 0.],
+                color: [0.37, 0.40, 0.76, 1.],
+                shape: [7., (sy * 1.18 / aspect).min(0.16), sy * 1.16, 0.],
             });
             let Some(spool) = spool else { continue };
+            let remaining = (spool.capacity - spool.used).to_string();
+            let px = 0.0026_f32.min(aspect * 0.15 / (12. * remaining.len() as f32));
+            instances.push(Instance {
+                position: [position[0], -0.15],
+                color: [0.085, 0.065, 0.29, 1.],
+                shape: [6., 0.099, 0.021, 0.],
+            });
+            self.text(
+                &mut instances,
+                &remaining,
+                [
+                    position[0] - (remaining.len() as f32 * 6. - 1.) * px / aspect,
+                    -0.15 + 6. * px,
+                ],
+                px,
+                aspect,
+            );
             let mut fill = spool.used as f32;
             let mut h = sy;
             if let Some(a) = animation.filter(|a| a.target == i) {
@@ -270,7 +336,8 @@ impl Gpu {
                         position[1] += 0.18 * t * (1. - t);
                         h = scale + (sy - scale) * t;
                     }
-                    Phase::Wind(j, _) => fill += a.t * level.stitches[j].length as f32,
+                    Phase::Wind(..) => fill += a.t,
+                    Phase::Fall(_) => {}
                 }
             }
             let color = rgb(level.palette[spool.color as usize]);
@@ -281,12 +348,26 @@ impl Gpu {
                     spool.color as f32,
                     h / aspect,
                     h,
-                    fill / level.spool_capacity as f32,
+                    fill / spool.capacity as f32,
                 ],
             });
         }
         if modal {
             spool_instances.clear()
+        }
+        let fraction =
+            state.removed.iter().filter(|v| **v).count() as f32 / level.stitches.len() as f32;
+        instances.push(Instance {
+            position: [0., 0.056],
+            color: [0.12, 0.1, 0.36, 1.],
+            shape: [7., 0.52, 0.019, 0.],
+        });
+        if fraction > 0. {
+            instances.push(Instance {
+                position: [-0.5 + 0.5 * fraction, 0.056],
+                color: [0.02, 0.85, 0.92, 1.],
+                shape: [6., 0.5 * fraction, 0.013, 0.],
+            });
         }
         if let Some(Animation {
             phase: Phase::Wind(i, thread),
@@ -305,7 +386,7 @@ impl Gpu {
                     instances.push(Instance {
                         position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
                         color: rgb(color),
-                        shape: [4., len * 0.52, aspect, angle],
+                        shape: [4., len * 0.5 + 0.0015, aspect, angle],
                     });
                 }
             }
@@ -314,7 +395,7 @@ impl Gpu {
         if let Some(progress) = menu {
             instances.push(Instance {
                 position: [0., 0.05],
-                color: [0.09, 0.12, 0.15, 1.],
+                color: [0.103, 0.114, 0.36, 1.],
                 shape: [5., 0.72, 0.67, 0.],
             });
             let label = if russian { "УРОВНИ" } else { "LEVELS" };
@@ -344,13 +425,13 @@ impl Gpu {
         if let Some(step) = tutorial {
             instances.push(Instance {
                 position: [0., 0.05],
-                color: [0.09, 0.12, 0.15, 1.],
+                color: [0.103, 0.114, 0.36, 1.],
                 shape: [5., 0.78, 0.53, 0.],
             });
             let label = if russian {
-                ["НАЖМИ КАТУШКУ", "НАМОТАЙ НИТЬ", "ОТКРОЙ СОСЕДЕЙ"][step]
+                ["НАЖМИ КАТУШКУ", "НИТЬ СНИЗУ", "ОТКРОЙ СОСЕДЕЙ"][step]
             } else {
-                ["TAP A SPOOL", "FILL THE SPOOLS", "OPEN NEIGHBORS"][step]
+                ["TAP A SPOOL", "BOTTOM ROW ONLY", "OPEN NEIGHBORS"][step]
             };
             let scale = pixel.min(1.30 * aspect / (label.chars().count() as f32 * 12.));
             let width = label.chars().count() as f32 * scale * 12. / aspect;
@@ -376,7 +457,7 @@ impl Gpu {
         {
             instances.push(Instance {
                 position: [0., 0.05],
-                color: [0.09, 0.12, 0.15, 1.],
+                color: [0.103, 0.114, 0.36, 1.],
                 shape: [5., 0.78, 0.53, 0.],
             });
             let title = if lost {
@@ -419,7 +500,7 @@ impl Gpu {
         self.text(
             &mut instances,
             &progress,
-            [-0.18, -0.945],
+            [-0.13, -0.959],
             pixel.min(aspect * 0.004),
             aspect,
         );
@@ -428,16 +509,26 @@ impl Gpu {
         } else {
             ("RESET", "UNDO", "LANG")
         };
-        self.text(&mut instances, reset, [-0.96, 0.94], pixel, aspect);
-        self.text(&mut instances, undo, [-0.50, 0.94], pixel, aspect);
-        self.text(
-            &mut instances,
-            if russian { "УРОВНИ" } else { "LEVELS" },
-            [0.025, 0.94],
-            pixel,
-            aspect,
-        );
-        self.text(&mut instances, language, [0.55, 0.94], pixel, aspect);
+        let levels = if russian { "УРОВНИ" } else { "LEVELS" };
+        for (i, label) in [reset, undo, levels, language].into_iter().enumerate() {
+            let x = i as f32 * 0.5 - 0.75;
+            instances.push(Instance {
+                position: [x, 0.914],
+                color: [0.112, 0.135, 0.54, 1.],
+                shape: [6., 0.234, 0.056, 0.],
+            });
+            let scale = pixel.min(0.41 * aspect / (label.chars().count() as f32 * 12.));
+            self.text(
+                &mut instances,
+                label,
+                [
+                    x - (label.chars().count() as f32 * 6. - 1.) * scale / aspect,
+                    0.914 + scale * 6.,
+                ],
+                scale,
+                aspect,
+            );
+        }
         let spool_start = instances.len() as u32;
         instances.extend(spool_instances);
         let frame = match self.surface.get_current_texture() {
@@ -542,6 +633,9 @@ fn glyph(c: char) -> [u8; 7] {
         'G' => [14, 17, 16, 23, 17, 17, 15],
         'K' | 'К' => [17, 18, 20, 24, 20, 18, 17],
         'L' => [16, 16, 16, 16, 16, 16, 31],
+        'M' => [17, 27, 21, 21, 17, 17, 17],
+        'Y' => [17, 17, 10, 4, 4, 4, 4],
+        'W' => [17, 17, 17, 21, 21, 27, 17],
         'N' => [17, 25, 25, 21, 19, 19, 17],
         'O' | 'О' => [14, 17, 17, 17, 17, 17, 14],
         'P' | 'Р' => [30, 17, 17, 30, 16, 16, 16],
@@ -574,10 +668,9 @@ fn glyph(c: char) -> [u8; 7] {
     }
 }
 fn rgb(c: u32) -> [f32; 4] {
-    [
-        ((c >> 16) & 255) as f32 / 255.,
-        ((c >> 8) & 255) as f32 / 255.,
-        (c & 255) as f32 / 255.,
-        1.,
-    ]
+    let channel = |value: u32| {
+        let v = (value & 255) as f32 / 255.;
+        v * v
+    };
+    [channel(c >> 16), channel(c >> 8), channel(c), 1.]
 }

@@ -17,7 +17,7 @@ Android is the sole game target. The host Rust build runs tests and development 
 
 The manifest locks the game to portrait. NativeActivity forwards lifecycle and touch events to winit. The game accepts one pointer at a time, ignores additional fingers and cancels taps after a drag or suspension. Drag tolerance uses device scale. The rack and hit tests share portrait coordinates. No picture taps select stitches.
 
-Game state owns undo history, tutorial, level selection, completion and progress. Availability is recalculated when rules change, then reused while drawing. Progress is stored in the app's internal data directory. The renderer owns the surface, device, pipelines and reusable instance buffer. Suspension releases the surface and resumption recreates it.
+Game state owns undo history, tutorial, level selection, completion and progress. The renderer reads settled column stacks and interpolates only the column in flight. Progress is stored in the app's internal data directory. The renderer owns the surface, device, pipelines and reusable instance buffer. Suspension releases the surface and resumption recreates it.
 
 The launcher shortcut opens a Java activity using the Android document picker. A worker transfers the selected descriptor to Rust, which closes it after a bounded read. Only a validated, solver-confirmed level reaches the running game on focus or resume. It stays in memory and leaves the campaign save intact.
 
@@ -29,9 +29,13 @@ Rendering is requested on input, resize, recovery and during thread animation. I
 
 ## Rules and content
 
-A stitch has a stable ID, normalized position, color, length and prerequisites. Obstacles unlock after their key stitches are removed. The rack is a row-major list of palette indices with up to six columns and four rows. A cell is selectable if untaken and either in row zero or next to a taken cell along an axis. The first free slot is reserved immediately. After flight, resolve the first exposed stitch in file order that fits a matching active spool, preferring the lowest slot index. Repeat until stable. Each stitch is atomic. Full spools disappear. Empty artwork wins, otherwise no automatic or manual move means loss. Undo restores one pre-tap snapshot. Depth-first search explores only settled states.
+One picture pixel is one thread. The normalized cell size is the reciprocal of the picture width. Each column stacks pixels in their original vertical order at the bottom. Only its lowest pixel can wind. A gate applies to the pixels inside its original rectangle and follows those pixels as they fall. Validation includes gravity edges, explicit prerequisites and gate keys in the cycle check.
 
-The CLI quantizes images into connected color regions and layers. It sizes the rack for up to four spools per color and requires a solver certificate before exporting generated levels. It edits JSON levels and runs the same validation and bounded solver used by tests. Built-in levels are compiled into the Android library.
+The fixed rack is a row-major array with 8–16 columns and 8–16 full rows. Untaken cells are selectable in the first row or next to a taken cell along an axis. A tap reserves the first free one of five slots. Only then is its capacity computed. Subtract outstanding reservations of that color from the remaining matching pixels and divide by the number of unselected matching spools including this one, rounding up.
+
+After flight, choose the first eligible bottom pixel in file order and the lowest matching slot. Wind one thread, remove a full spool and drop that pixel's column one row. Repeat until stable. No input is needed for winding or falling. Empty artwork wins. Otherwise a settled state without a legal move loses. Undo restores one pre-tap snapshot.
+
+The CLI quantizes images onto an 8–16 pixel square, upsampling smaller requests to the minimum. Layer boundaries add dependencies on the row below. Generated racks mirror the bottom-up traversal. A replay verifies this constructive solution. Bounded depth-first search handles other layouts. Campaign artwork uses independent picture and rack sizes. All art is original.
 
 ## Delivery
 

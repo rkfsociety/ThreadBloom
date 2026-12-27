@@ -35,23 +35,44 @@ struct Vertex {
     let p = in.uv;
     var c = in.color.rgb;
     if in.kind < 0.5 {
-        let weave = 0.025 * sin(p.x * 450.) * sin(p.y * 450.);
-        c += vec3(weave);
+        let grid = fract((p+1.)*28.)-0.5;
+        c *= 1.05 - 0.48*dot(grid,grid);
     } else if in.kind < 1.5 {
-        // Rounded embroidered strands with a fine twisted highlight.
-        let q = vec2((p.x + p.y) * 0.7071, (p.y - p.x) * 0.7071);
-        let d = length(vec2(max(abs(q.x) - 0.72, 0.), q.y));
-        if d > 0.36 { discard; }
-        let light = 0.65 + 0.35 * sqrt(max(0., 1. - d / 0.36));
-        c *= light + 0.10 * sin(q.x * 42. + q.y * 16.);
-        let band = q.x * 3.8 + in.pattern * 0.5;
-        if abs(band - round(band)) < 0.16 && band > -0.5 && band < in.pattern + 0.5 {
-            c = mix(c, vec3(0.055), 0.76);
+        // One pixel is one rounded loop of yarn.
+        let cell = p;
+        let q = vec2(cell.x+0.13*cell.y, max(abs(cell.y)-0.25,0.)*1.22);
+        let d = dot(q,q);
+        let light = sqrt(max(0.,1.-d));
+        let twist = 0.055*sin(cell.x*12.+cell.y*4.);
+        c = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.085*light*light);
+        let band=p.x*3.4+in.pattern*0.5;
+        if p.y < -0.78 && abs(band-round(band))<0.24 && band > -0.5 && band < in.pattern+0.5 {
+            c *= 0.43;
         }
+    } else if in.kind < 2.5 {
+        return vec4(c, in.color.a*max(0.,1.-dot(p,p)));
     } else if in.kind < 3.5 {
         c *= 0.75 + 0.15 * cos((p.x + p.y) * 25.);
     } else if in.kind < 4.5 {
-        c *= 0.8 + 0.2 * (1. - abs(p.y));
+        c = c*(0.6+0.52*sqrt(max(0.,1.-p.y*p.y)))+vec3(0.13*max(0.,1.-abs(p.y-0.25)*2.));
+    } else if in.kind > 8.5 {
+        c += vec3(0.085*p.y);
+        if p.y < -0.2 { c = vec3(0.08,0.115,0.39)+vec3(0.058*(1.+p.y)); }
+    } else if in.kind > 5.5 {
+        let q = abs(p)-vec2(0.82,0.82);
+        let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);
+        if in.kind>7.5 {
+            if length(max(abs(p)-vec2(0.925),vec2(0.)))>0.075 {discard;}
+        } else if edge>0.18 {discard;}
+        if in.kind>7.5 {
+            c *= 0.98+0.04*sin(145.*p.x+sin(7.*p.y))+0.12*p.y;
+            if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
+        } else if in.kind>6.5 {
+            c *= 0.98-0.35*smoothstep(0.03,0.18,edge)-0.09*p.y;
+        } else {
+            c *= 1.+0.08*p.y-0.25*smoothstep(0.09,0.18,edge);
+            if p.y>0.84 {c+=vec3(0.11);}
+        }
     }
     return vec4(c, in.color.a);
 }

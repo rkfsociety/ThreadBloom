@@ -9,13 +9,12 @@
 <article><div><canvas id="board" width="800" height="800"></canvas><p id="message" role="status"></p></div>
 <aside>
 <label><span data-i="name"></span> <input id="name"></label>
-<label><span data-i="slots"></span> <input id="slots" type="number" min="1" max="6"></label>
-<label><span data-i="columns"></span> <input id="columns" type="number" min="1" max="6"></label>
+<label><span data-i="slots"></span> <input id="slots" type="number" readonly></label>
+<label><span data-i="patch"></span> <input type="number" step="any" min="0.015625" max="0.5" id="cell_size"></label>
+<label><span data-i="columns"></span> <input id="columns" type="number" min="8" max="16"></label>
 <label><span data-i="rack"></span> <input id="rack"></label>
 <div id="preview"></div>
-<label><span data-i="capacity"></span> <input id="capacity" type="number" min="1" max="1000"></label>
 <label><span data-i="color"></span> <select id="color"></select></label>
-<label><span data-i="length"></span> <input id="length" type="number" min="1"></label>
 <label><span data-i="keys"></span> <input id="keys" placeholder="0, 1"></label>
 <div class="row"><button id="remove" data-i="remove"></button><button id="unlink" data-i="unlink"></button></div>
 <label><span data-i="selected"></span> <span id="selected">—</span></label>
@@ -27,13 +26,14 @@
 <script type="module">
 const $=id=>document.getElementById(id);
 const words={
-ru:{columns:"Столбцы",rack:"Катушки по рядам (индексы цветов)",name:"Название",slots:"Слоты",capacity:"Ёмкость",color:"Цвет",length:"Длина",keys:"Ключи по ID",remove:"Удалить выбранное",unlink:"Очистить связи",selected:"Выбрано",palette:"Палитра",add:"Добавить",validate:"Проверить",export:"Экспорт JSON",import:"Импорт JSON",demo:"Загрузить пример",select:"Выбрать",place:"Стежок",link:"Связь",gate:"Преграда",hint:"Выберите режим и нажмите на поле. В режиме связи сначала выберите зависимый стежок, затем ключ. Для преграды укажите ключи и два угла.",ok:"Структура корректна. Проверьте решение в CLI",bad:"Ошибка",corner:"Выберите второй угол"},
-en:{columns:"Columns",rack:"Rack in row order (palette indices)",name:"Name",slots:"Slots",capacity:"Capacity",color:"Color",length:"Length",keys:"Key IDs",remove:"Delete selected",unlink:"Clear links",selected:"Selected",palette:"Palette",add:"Add",validate:"Validate",export:"Export JSON",import:"Import JSON",demo:"Load demo",select:"Select",place:"Stitch",link:"Link",gate:"Gate",hint:"Choose a mode and click the board. In link mode select a dependent stitch, then its key. For gates enter key IDs and two corners.",ok:"Structure valid. Check solution in CLI",bad:"Error",corner:"Select the second corner"}};
+ru:{patch:"Размер стежка",columns:"Столбцы",rack:"Катушки по рядам (индексы цветов)",name:"Название",slots:"Слоты",color:"Цвет",keys:"Ключи по ID",remove:"Удалить выбранное",unlink:"Очистить связи",selected:"Выбрано",palette:"Палитра",add:"Добавить",validate:"Проверить",export:"Экспорт JSON",import:"Импорт JSON",demo:"Загрузить пример",select:"Выбрать",place:"Стежок",link:"Связь",gate:"Преграда",hint:"Выберите режим и нажмите на поле. В режиме связи сначала выберите зависимый стежок, затем ключ. Для преграды укажите ключи и два угла.",ok:"Структура корректна. Проверьте решение в CLI",bad:"Ошибка",corner:"Выберите второй угол"},
+en:{patch:"Patch size",columns:"Columns",rack:"Rack in row order (palette indices)",name:"Name",slots:"Slots",color:"Color",keys:"Key IDs",remove:"Delete selected",unlink:"Clear links",selected:"Selected",palette:"Palette",add:"Add",validate:"Validate",export:"Export JSON",import:"Import JSON",demo:"Load demo",select:"Select",place:"Stitch",link:"Link",gate:"Gate",hint:"Choose a mode and click the board. In link mode select a dependent stitch, then its key. For gates enter key IDs and two corners.",ok:"Structure valid. Check solution in CLI",bad:"Error",corner:"Select the second corner"}};
 let lang="ru",level,selected=null,mode="select",corner=null,demo;
 const w=()=>words[lang], msg=s=>$("message").textContent=s;
 const hex=c=>"#"+c.toString(16).padStart(6,"0");
 function sync(){
- for(const id of ["name","slots","capacity","columns"]) $(id).value=id==="capacity"?level.spool_capacity:level[id];
+ for(const id of ["name","slots","columns"]) $(id).value=level[id];
+ $("cell_size").value=level.cell_size??0.1;
  $("rack").value=level.rack.join(", "); preview();
  $("color").replaceChildren(...level.palette.map((c,i)=>new Option(i+" · "+hex(c),i)));
  $("selected").textContent=selected??"—"; draw();
@@ -57,42 +57,58 @@ function draw(){
  if(s)for(const id of s.requires||[]){const k=level.stitches.find(t=>t.id===id);if(!k)continue;ctx.strokeStyle="#fff";ctx.beginPath();ctx.moveTo(s.position[0]*n,s.position[1]*n);ctx.lineTo(k.position[0]*n,k.position[1]*n);ctx.stroke()}
  for(const t of level.stitches){
   const [x,y]=t.position.map(v=>v*n);ctx.lineWidth=10;ctx.lineCap="round";ctx.strokeStyle=hex(level.palette[t.color]||0);
-  ctx.beginPath();ctx.moveTo(x-9,y+9);ctx.lineTo(x+9,y-9);ctx.stroke();
+  const side=(level.cell_size??0.1)*n;
+  ctx.fillStyle=ctx.strokeStyle;ctx.fillRect(x-side/2,y-side/2,side-1,side-1);
   if(t.id===selected){ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.strokeRect(x-18,y-18,36,36)}
-  ctx.fillStyle="#eee3ca";ctx.font="12px system-ui";ctx.fillText(t.id,x+14,y+16);
+  ctx.fillStyle="#eee3ca";ctx.font="10px system-ui";ctx.fillText(t.id,x-side/2+1,y+3,side-2);
  }
  if(corner){ctx.fillStyle="#fff";ctx.fillRect(corner[0]*n-3,corner[1]*n-3,6,6)}
 }
 function preview(){
  const box=$("preview");
  box.style.display="grid";
- box.style.gridTemplateColumns="repeat("+Math.max(1,Math.min(6,level.columns))+",1fr)";
+ box.style.gridTemplateColumns="repeat("+Math.max(8,Math.min(16,level.columns))+",1fr)";
  box.replaceChildren(...level.rack.map((c,i)=>{
   const b=document.createElement("button");
-  b.textContent=c;b.style.background=hex(level.palette[c]??0);
+  b.style.padding="3px 0";b.textContent=c;b.style.background=hex(level.palette[c]??0);
   b.style.opacity=i<level.columns?1:0.55;b.style.textShadow="0 1px 3px black";
   b.onclick=()=>{level.rack[i]=Number($("color").value);$("rack").value=level.rack.join(", ");preview()};
   return b;
  }));
 }
+$("cell_size").onchange=()=>{level.cell_size=Number($("cell_size").value);draw()};
 $("columns").onchange=()=>{level.columns=Number($("columns").value);preview()};
 $("rack").onchange=()=>{level.rack=$("rack").value.split(",").filter(v=>v.trim()).map(Number);preview()};
 function validate(l){
- if(!l||!Array.isArray(l.palette)||!l.palette.length||!Array.isArray(l.stitches)||!Number.isInteger(l.slots)||l.slots<1||!Number.isInteger(l.spool_capacity)||l.spool_capacity<1)throw Error("level");
- if(l.slots>6||!l.stitches.length||!Number.isInteger(l.columns)||l.columns<1||l.columns>6||!Array.isArray(l.rack)||!l.rack.length||l.rack.length>4*l.columns||l.rack.some(c=>!Number.isInteger(c)||c<0||c>=l.palette.length))throw Error("rack");
+ if(!l||!Array.isArray(l.palette)||!l.palette.length||!Array.isArray(l.stitches)||l.slots!==5)throw Error("level");
+ if(l.cell_size!==undefined&&(!Number.isFinite(l.cell_size)||l.cell_size<=0||l.cell_size>0.5))throw Error("cell_size");
+ if(!l.stitches.length||!Number.isInteger(l.columns)||l.columns<8||l.columns>16||!Array.isArray(l.rack)||l.rack.length%l.columns||l.rack.length<8*l.columns||l.rack.length>16*l.columns||l.rack.some(c=>!Number.isInteger(c)||c<0||c>=l.palette.length))throw Error("rack");
  for(const [i,c] of l.palette.entries()){
   if(!Number.isInteger(c)||c<0||c>0xffffff)throw Error("palette");
-  if(l.stitches.reduce((v,s)=>v+(s.color===i?s.length:0),0)>l.rack.filter(v=>v===i).length*l.spool_capacity)throw Error("capacity #"+i);
+  const count=l.stitches.filter(s=>s.color===i).length, spools=l.rack.filter(v=>v===i).length;
+  if(count<spools||(count&&!spools))throw Error("spools #"+i);
  }
  const ids=new Set(l.stitches.map(s=>s.id));
  if(ids.size!==l.stitches.length)throw Error("duplicate ID");
- for(const s of l.stitches)if(!Number.isInteger(s.id)||s.id<0||!Array.isArray(s.position)||s.position.length!==2||s.position.some(v=>!Number.isFinite(v)||v<0||v>1)||!Number.isInteger(s.color)||s.color<0||s.color>=l.palette.length||!Number.isInteger(s.length)||s.length<1||s.length>l.spool_capacity||(s.requires||[]).some(id=>!ids.has(id)))throw Error("stitch "+s.id);
+ for(const s of l.stitches)if(!Number.isInteger(s.id)||s.id<0||!Array.isArray(s.position)||s.position.length!==2||s.position.some(v=>!Number.isFinite(v)||v<0||v>1)||!Number.isInteger(s.color)||s.color<0||s.color>=l.palette.length||(s.length!==undefined&&s.length!==1)||(s.requires||[]).some(id=>!ids.has(id)))throw Error("stitch "+s.id);
  for(const o of l.obstacles||[]){const [x,y,a,b]=o.rect||[];if(![x,y,a,b].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||x+a>1||y+b>1||!o.unlock_after?.length||o.unlock_after.some(id=>!ids.has(id)))throw Error("gate")}
+ const size=l.cell_size??0.1, side=Math.round(1/size);
+ if(side<2||side>64||Math.abs(side*size-1)>0.001)throw Error("pixel size");
+ const grid=Array.from({length:side},()=>new Map()),below=new Map();
+ for(const s of l.stitches){
+  const [x,y]=s.position.map(v=>Math.min(side-1,Math.floor(v*side)));
+  if(grid[x].has(y))throw Error("duplicate cell");
+  grid[x].set(y,s.id);
+ }
+ for(const col of grid){
+  const rows=[...col.keys()].sort((a,b)=>a-b);
+  for(let i=1;i<rows.length;i++)below.set(col.get(rows[i-1]),col.get(rows[i]));
+ }
  const done=new Set();let before;
  do{before=done.size;for(const s of l.stitches){
   const [x,y]=s.position;
   const gates=(l.obstacles||[]).filter(({rect:[a,b,c,d]})=>x>=a&&x<=a+c&&y>=b&&y<=b+d);
-  if((s.requires||[]).every(id=>done.has(id))&&gates.every(g=>g.unlock_after.every(id=>done.has(id))))done.add(s.id);
+  if((!below.has(s.id)||done.has(below.get(s.id)))&&(s.requires||[]).every(id=>done.has(id))&&gates.every(g=>g.unlock_after.every(id=>done.has(id))))done.add(s.id);
  }}while(done.size!==before);
  if(done.size!==ids.size)throw Error("dependency cycle");
 }
@@ -106,11 +122,15 @@ canvas.onpointerdown=e=>{
  if(mode==="select"){selected=hit?.id??null}
  if(mode==="place"){
   const id=Math.max(-1,...level.stitches.map(s=>s.id))+1;
-  level.stitches.push({id,position:p,color:Number($("color").value),length:Number($("length").value),requires:[]});selected=id;
+  const size=level.cell_size??0.1;
+  const position=p.map(v=>(Math.min(Math.round(1/size)-1,Math.floor(v/size))+0.5)*size);
+  const old=level.stitches.find(s=>s.position.every((v,i)=>Math.abs(v-position[i])<size/2));
+  if(old){old.color=Number($("color").value);selected=old.id}
+  else{level.stitches.push({id,position,color:Number($("color").value),requires:[]});selected=id}
  }
  if(mode==="link"&&hit){
   if(selected===null)selected=hit.id;
-  else if(hit.id!==selected){const s=level.stitches.find(s=>s.id===selected);if(s&&!s.requires.includes(hit.id))s.requires.push(hit.id);check()}
+  else if(hit.id!==selected){const s=level.stitches.find(s=>s.id===selected);if(s&&!(s.requires??=[]).includes(hit.id))s.requires.push(hit.id);check()}
  }
  if(mode==="gate"){
   if(!corner){corner=p;msg(w().corner)}
@@ -123,8 +143,6 @@ $("remove").onclick=()=>{if(selected===null)return;
  level.stitches=level.stitches.filter(s=>s.id!==selected);selected=null;sync()};
 $("unlink").onclick=()=>{const s=level.stitches.find(s=>s.id===selected);if(s)s.requires=[];draw()};
 $("name").onchange=()=>level.name=$("name").value;
-$("slots").onchange=()=>level.slots=Number($("slots").value);
-$("capacity").onchange=()=>level.spool_capacity=Number($("capacity").value);
 $("addcolor").onclick=()=>{level.palette.push(parseInt($("newcolor").value.slice(1),16));sync()};
 $("validate").onclick=check;
 

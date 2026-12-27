@@ -7,7 +7,8 @@ import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.widget.Toast;
+import android.widget.TextView;
+import android.view.Gravity;
 import java.io.IOException;
 
 /** Launcher shortcut. Only the system picker can supply a document. */
@@ -54,7 +55,13 @@ public final class ImportActivity extends Activity {
             startActivity(new Intent(this, NativeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
         } else {
-            Toast.makeText(this, R.string.import_error, Toast.LENGTH_LONG).show();
+            TextView message = new TextView(this);
+            message.setText(R.string.import_error);
+            message.setGravity(Gravity.CENTER);
+            message.setTextSize(20);
+            message.setOnClickListener(v -> finish());
+            setContentView(message);
+            return;
         }
         finish();
     }

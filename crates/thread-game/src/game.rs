@@ -23,7 +23,6 @@ use winit::{
 struct Game {
     level: Level,
     state: State,
-    available: Vec<bool>,
     history: Vec<State>,
     gpu: Option<Gpu>,
     taps: TapTracker,
@@ -52,9 +51,6 @@ impl Game {
         }
         level.validate().expect("valid demo");
         let state = State::new(&level);
-        let available = (0..level.stitches.len())
-            .map(|i| state.exposed(&level, i))
-            .collect();
         let tutorial = if !progress.tutorial_done && !custom {
             Some(0)
         } else {
@@ -63,7 +59,6 @@ impl Game {
         Self {
             level,
             state,
-            available,
             history: Vec::new(),
             gpu: None,
             taps: TapTracker::default(),
@@ -114,14 +109,8 @@ impl Game {
         self.reset();
         self.persist();
     }
-    fn refresh_availability(&mut self) {
-        self.available = (0..self.level.stitches.len())
-            .map(|i| self.state.exposed(&self.level, i))
-            .collect();
-    }
     fn reset(&mut self) {
         self.state = State::new(&self.level);
-        self.refresh_availability();
         self.history.clear();
         self.menu = false;
         self.animation = None;
@@ -130,7 +119,6 @@ impl Game {
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
             self.state = state;
-            self.refresh_availability();
             self.animation = None;
             self.redraw();
         }
@@ -150,9 +138,9 @@ impl Game {
         let nx = 2. * p.x as f32 / gpu.config.width as f32 - 1.;
         let ny = 1. - 2. * p.y as f32 / gpu.config.height as f32;
         if ny > 0.82 {
-            if nx < -0.55 {
+            if nx < -0.5 {
                 self.reset();
-            } else if nx > 0.55 {
+            } else if nx > 0.5 {
                 self.russian = !self.russian;
                 self.progress.russian = self.russian;
                 self.persist();
@@ -220,16 +208,12 @@ impl Game {
         let Some(animation) = &mut self.animation else {
             return;
         };
-        let old_t = animation.t;
         if animation.advance(&mut self.state, &self.level, aspect, dt) {
             self.animation = None;
-            self.refresh_availability();
             if self.state.won() && !self.custom {
                 self.progress.complete();
                 self.persist();
             }
-        } else if animation.t < old_t {
-            self.refresh_availability()
         }
     }
 }
@@ -318,7 +302,6 @@ impl ApplicationHandler for App {
                         russian: self.game.russian,
                         menu: self.game.menu.then_some(&self.game.progress),
                         tutorial: self.game.tutorial,
-                        available: &self.game.available,
                         completion: (self.game.state.won()
                             && self.game.animation.is_none()
                             && !self.game.menu

@@ -9,13 +9,14 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Deterministic rule tests and validation of all bundled levels.
 - Acceptance — workspace tests pass and every shipped level has a solution.
 
-- [x] Fixed rack with permanent orthogonal unlocks, forced winding and terminal loss.
+- [x] Fixed racks from 8×8 to 10×10, five active slots, permanent orthogonal unlocks and terminal loss.
+- [x] Bottom-only winding, one thread per pixel, column gravity and quotas computed on activation.
 - [x] Host replay compares every completed animation sequence with the solver.
 
 ## 2. Android interaction
 
 - [x] NativeActivity client with portrait orientation and RU/EN interface.
-- [x] Single-pointer taps, drag cancellation and fixed rack hit testing.
+- [x] Single-pointer taps, drag cancellation and 8,559 hit-test samples across three portrait dimensions.
 - [x] Undo, reset, tutorial, level selection, unlocks and local progress.
 - [x] Completion screen with next-level and replay actions.
 - [ ] Verify touch accuracy, system bars, back navigation and suspend/resume on physical devices.
@@ -25,7 +26,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Instanced WGSL stitches, board and thread segments.
 - [x] Shared lathed spool meshes with depth testing and fill indicators.
-- [x] Low-power adapter preference, cached rule availability and on-demand redraw.
+- [x] Low-power adapter preference, column stacks and on-demand redraw.
 - [x] Surface reconfiguration and device-loss recovery.
 - [ ] Measure frame pacing, memory and thermal behavior on low- and midrange devices.
 - [x] Switch between 24- and 12-sided meshes with frame-time hysteresis. Thresholds still need physical-device tuning.
@@ -33,9 +34,9 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 ## 4. Content production
 
-- [x] CLI image quantization, region layers, JSON editing and solver diagnostics.
-- [x] Four original levels with replayed solutions of 4, 5, 9 and 15 taps.
-- [x] Add Butterfly with layered colors and a gated lower wing region.
+- [x] CLI image quantization, bottom-up layers, JSON editing and solver diagnostics.
+- [x] Four original levels with replayed solutions of 64, 72, 81 and 100 taps.
+- [x] Add Butterfly with three gates and a 10×10 rack.
 - [ ] Playtest the tutorial and tune difficulty from observed failures.
 - Acceptance — every shipped level validates and solves, with documented playtest results.
 

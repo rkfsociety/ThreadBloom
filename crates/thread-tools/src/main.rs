@@ -25,6 +25,8 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
     if !(1..=6).contains(&max_colors) || !(1..=size).contains(&layers) {
         return Err("colors must be 1..6 and layers 1..size".into());
     }
+    // A playable rack needs at least 64 individual threads.
+    let size = size.max(8);
     let img = image::open(input)
         .map_err(|e| e.to_string())?
         .resize_exact(size, size, image::imageops::FilterType::Triangle)
@@ -70,85 +72,27 @@ fn generate(input: &str, size: u32, max_colors: usize, layers: u32) -> Result<Le
             requires,
         });
     }
-    // Flood inward from color boundaries. Each stitch depends on an earlier
-    // wave in the same connected color region.
-    let side = size as usize;
-    let neighbors = |i: usize| {
-        let (x, y) = (i % side, i / side);
-        [
-            if x > 0 { Some(i - 1) } else { None },
-            if x + 1 < side { Some(i + 1) } else { None },
-            if y > 0 { Some(i - side) } else { None },
-            if y + 1 < side { Some(i + side) } else { None },
-        ]
-        .into_iter()
+    // Use the physical bottom-up order as a constructive solution.
+    // A layer boundary adds a horizontal prerequisite in the row below.
+    for s in &mut stitches {
+        let y = s.id / size;
+        if y + 1 < size && y * layers / size != (y + 1) * layers / size {
+            s.requires.push((y + 1) * size + (s.id % size + 1) % size);
+        }
+    }
+    let rack = stitches
+        .chunks_exact(size as usize)
+        .rev()
         .flatten()
-    };
-    let mut distance = vec![usize::MAX; stitches.len()];
-    let mut parent = vec![None; stitches.len()];
-    let mut queue = std::collections::VecDeque::new();
-    for i in 0..stitches.len() {
-        let (x, y) = (i % side, i / side);
-        if x == 0
-            || y == 0
-            || x + 1 == side
-            || y + 1 == side
-            || neighbors(i).any(|j| stitches[j].color != stitches[i].color)
-        {
-            distance[i] = 0;
-            queue.push_back(i);
-        }
-    }
-    while let Some(i) = queue.pop_front() {
-        for j in neighbors(i) {
-            if stitches[j].color == stitches[i].color && distance[j] == usize::MAX {
-                distance[j] = distance[i] + 1;
-                parent[j] = Some(i);
-                queue.push_back(j);
-            }
-        }
-    }
-    for i in 0..stitches.len() {
-        let wave = distance[i].min(layers as usize - 1);
-        if wave > 0 {
-            let mut j = i;
-            while distance[j] > wave - 1 {
-                j = parent[j].ok_or("invalid region boundary")?;
-            }
-            let required = stitches[j].id;
-            stitches[i].requires.push(required);
-        }
-    }
-    // Each color has independent dependencies and needs at most four spools.
-    let mut counts = vec![0u32; palette.len()];
-    for stitch in &stitches {
-        counts[stitch.color as usize] += 1;
-    }
-    let spool_capacity = counts.iter().max().unwrap().div_ceil(4).max(2);
-    // Give the first exposed stitch the remainder. All subsequent stitches
-    // have unit length, so winding cannot strand a partial spool.
-    for (i, &n) in counts.iter().enumerate() {
-        let first = stitches
-            .iter_mut()
-            .find(|s| s.color as usize == i && s.requires.is_empty())
-            .ok_or("missing color boundary")?;
-        first.length += n.next_multiple_of(spool_capacity) - n;
-    }
-    let mut rack = Vec::new();
-    for row in 0..4 {
-        for (i, &n) in counts.iter().enumerate() {
-            if n > row * spool_capacity {
-                rack.push(i as u32)
-            }
-        }
-    }
+        .map(|s| s.color)
+        .collect();
     let level = Level {
         name: "Image level".into(),
-        slots: palette.len(),
-        columns: palette.len(),
+        slots: 5,
+        columns: size as usize,
+        cell_size: 1. / size as f32,
         rack,
         palette,
-        spool_capacity,
         stitches,
         obstacles: vec![],
     };
@@ -248,6 +192,6 @@ mod tests {
         assert!(state.won() && state.slots.iter().all(Option::is_none));
         fs::remove_file(path).unwrap();
         level.validate().unwrap();
-        assert_eq!(solve(&level, 1000).unwrap().len(), 8);
+        assert_eq!(solve(&level, 1000).unwrap().len(), 64);
     }
 }

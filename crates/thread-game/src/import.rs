@@ -5,14 +5,14 @@ use thread_core::{solve, Level};
 pub static PENDING: std::sync::Mutex<Option<Level>> = std::sync::Mutex::new(None);
 
 fn read_level(reader: impl Read) -> Option<Level> {
-    const LIMIT: usize = 128 * 1024;
+    const LIMIT: usize = 512 * 1024;
     let mut bytes = Vec::new();
     reader.take(LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() > LIMIT {
         return None;
     }
     let l: Level = serde_json::from_slice(&bytes).ok()?;
-    if l.stitches.len() > 256
+    if l.stitches.len() > 1024
         || l.palette.len() > 6
         || l.obstacles.len() > 16
         || l.stitches.iter().any(|s| s.requires.len() > 16)
@@ -57,10 +57,8 @@ mod tests {
             assert!(read_level(&serde_json::to_vec(&l).unwrap()[..]).is_some());
         }
         let mut l = thread_core::builtin_level(3);
-        l.columns = 1;
-        l.rack = vec![3, 2, 1, 0];
-        l.spool_capacity = 32;
-        l.slots = 1;
+        l.rack.fill(1);
+        l.rack[90..95].copy_from_slice(&[0, 2, 3, 4, 5]);
         l.validate().unwrap();
         assert!(read_level(&serde_json::to_vec(&l).unwrap()[..]).is_none());
         assert!(read_level(&b"invalid"[..]).is_none());

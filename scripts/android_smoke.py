@@ -17,14 +17,19 @@ def tap(x, y, delay=1):
     time.sleep(delay)
 
 
-def screen(name):
-    adb("shell", "pidof", PACKAGE)
-    (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+def capture():
     raw = adb("exec-out", "screencap")
     w, h, fmt = struct.unpack_from("<III", raw)
     if (w, h) != (720, 1440) or fmt not in (1, 2):
         raise RuntimeError(f"Unexpected screen {w}x{h} format {fmt}")
-    pixels = raw[-w*h*4:]
+    return raw[-w*h*4:]
+
+
+def screen(name):
+    adb("shell", "pidof", PACKAGE)
+    (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    pixels = capture()
+    w = 720
     # A modal has a flat opaque backdrop across the center. The gameplay
     # view spans woven fabric, background and slots in this same rectangle.
     samples = [pixels[i:i+3] for y in range(500, 930, 8)
@@ -41,12 +46,55 @@ def check(name, modal):
     return samples
 
 
+def start():
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/android.app.NativeActivity")
+    time.sleep(4)
+
+
+def play_bloom():
+    # The introductory rack has a certified row-major path. Wait for the
+    # actual rendered surface to settle after each tap, excluding system bars.
+    for i in range(64):
+        x = round(14.4 + (i % 8 + 0.5) * 86.4)
+        y = round(856.8 + (i // 8 + 0.5) * 68.22)
+        before = capture()[120*2880:1390*2880]
+        tap(x, y, 0.35)
+        if i in (0, 7, 31, 55):
+            screen(f"move-{i+1}")
+        last = None
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            frame = capture()[120*2880:1390*2880]
+            if frame != before and frame == last:
+                break
+            last = frame
+            time.sleep(0.25)
+        else:
+            screen(f"stalled-{i}")
+            raise RuntimeError(f"Tap {i} did not change and settle the game")
+        print("Played", i+1, flush=True)
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     adb("shell", "wm", "size", "720x1440")
     adb("shell", "wm", "density", "280")
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/android.app.NativeActivity")
-    time.sleep(6)
+    previous = Path("previous/ThreadBloom.apk")
+    if previous.exists():
+        adb("install", str(previous))
+        start()
+        check("before-upgrade-tutorial", True)
+        for _ in range(3):
+            tap(360, 750)
+        check("before-upgrade", False)
+        adb("install", "-r", "ThreadBloom.apk")
+        start()
+        check("after-upgrade", False)
+        # Clear only the disposable emulator fixture for a new player.
+        adb("shell", "pm", "clear", PACKAGE)
+    else:
+        adb("install", "ThreadBloom.apk")
+    start()
     check("tutorial", True)
     for _ in range(3):
         tap(360, 750)
@@ -55,16 +103,13 @@ def main():
     tap(195, 1190)
     if screen("locked") != board:
         raise RuntimeError("Picture or locked spool changed the board")
-    tap(195, 1020, 2)
-    tap(525, 1020, 3)
-    tap(195, 1190, 3)
-    tap(525, 1190, 2)
+    play_bloom()
     check("won", True)
     tap(360, 735)
     check("leaf", False)
-    # Choose the two colors waiting on the first stitch.
-    tap(140, 1020)
-    tap(580, 1020)
+    # All five spools wait on the golden key at the left of the bottom row.
+    for i in [1, 2, 3, 5, 6]:
+        tap(round(14.4 + (i + 0.5) * 86.4), 887)
     check("lost", True)
     tap(360, 735)
     check("undo", False)

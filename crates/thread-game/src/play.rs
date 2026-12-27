@@ -1,32 +1,51 @@
 //! Portrait geometry and timing shared by input and rendering.
 use thread_core::{Level, State, Thread};
 
-pub fn rack(level: &Level, i: usize) -> [f32; 2] {
-    let w = level.columns;
-    let rows = level.rack.len().div_ceil(w);
+// Reserve the lower 38% for the rack. Draw and hit-test the same cells,
+// including the gutter around each mesh. Never scroll or crop the rack.
+const LEFT: f32 = -0.96;
+const TOP: f32 = -0.19;
+pub fn cell(level: &Level) -> [f32; 2] {
     [
-        ((i % w) as f32 + 0.5) * 1.84 / w as f32 - 0.92,
-        -0.36 - ((i / w) as f32 + 0.5) * 0.56 / rows as f32,
+        1.92 / level.columns as f32,
+        0.758 / (level.rack.len() / level.columns) as f32,
+    ]
+}
+pub fn rack(level: &Level, i: usize) -> [f32; 2] {
+    let [dx, dy] = cell(level);
+    [
+        LEFT + ((i % level.columns) as f32 + 0.5) * dx,
+        TOP - ((i / level.columns) as f32 + 0.5) * dy,
     ]
 }
 pub fn hit(level: &Level, x: f32, y: f32) -> Option<usize> {
-    (0..level.rack.len()).find(|&i| {
-        let [cx, cy] = rack(level, i);
-        (x - cx).abs() < (0.9 / level.columns as f32).min(0.25)
-            && (y - cy).abs() < (0.28 / level.rack.len().div_ceil(level.columns) as f32).min(0.14)
-    })
+    let [dx, dy] = cell(level);
+    if !(LEFT..-LEFT).contains(&x) || !(TOP - 0.758..TOP).contains(&y) {
+        return None;
+    }
+    let col = ((x - LEFT) / dx).floor() as usize;
+    let row = ((TOP - y) / dy).floor() as usize;
+    let i = row * level.columns + col;
+    (col < level.columns && i < level.rack.len()).then_some(i)
 }
 pub fn slot(level: &Level, i: usize) -> [f32; 2] {
-    [((i as f32 + 0.5) / level.slots as f32 - 0.5) * 1.65, -0.19]
+    [((i as f32 + 0.5) / level.slots as f32 - 0.5) * 1.78, -0.058]
 }
 pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
-    let side = (aspect * 0.91).min(0.405);
-    ([0., 0.38], [side / aspect, side])
+    let side = (aspect * 0.90).min(0.342);
+    ([0., 0.462], [side / aspect, side])
 }
 
+fn bottom(l: &Level, i: usize) -> [f32; 2] {
+    [
+        (l.column(&l.stitches[i]) as f32 + 0.5) * l.cell_size,
+        1. - 0.5 * l.cell_size,
+    ]
+}
 pub enum Phase {
     Flight(usize),
     Wind(usize, Thread),
+    Fall(usize),
 }
 pub struct Animation {
     pub phase: Phase,
@@ -45,29 +64,38 @@ impl Animation {
     pub fn advance(&mut self, state: &mut State, l: &Level, aspect: f32, dt: f32) -> bool {
         let duration = match self.phase {
             Phase::Flight(_) => 0.27,
-            Phase::Wind(..) => 0.19,
+            Phase::Wind(..) => 0.049,
+            Phase::Fall(_) => 0.048,
         };
         self.t = (self.t + dt / duration).min(1.);
         if let Phase::Wind(i, thread) = &mut self.phase {
-            let [x, y] = l.stitches[*i].position;
+            let [x, y] = bottom(l, *i);
             let (c, s) = layout(aspect);
-            let end = slot(l, self.target);
-            let k = (1. - self.t * self.t).min(1.);
-            let start = [
-                end[0] + (c[0] + (2. * x - 1.) * s[0] - end[0]) * k,
-                end[1] + (c[1] + (1. - 2. * y) * s[1] - end[1]) * k,
-            ];
+            let mut end = slot(l, self.target);
+            // Keep the thread attached to the shrinking patch and traverse
+            // the bobbin as it winds, instead of detaching mid-flight.
+            let phase = self.t * std::f32::consts::TAU;
+            end[0] += 0.043 * phase.sin() / aspect;
+            end[1] += 0.035 * phase.cos();
+            let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
             thread.step(start, end, dt);
         }
         if self.t < 1. {
             return false;
         }
-        if matches!(self.phase, Phase::Wind(..)) {
-            state.wind(l);
+        if let Phase::Wind(i, _) = self.phase {
+            let col = l.column(&l.stitches[i]);
+            let event = state.wind(l);
+            debug_assert_eq!(event, Some((i, self.target)));
+            if !state.stacks[col].is_empty() {
+                self.phase = Phase::Fall(col);
+                self.t = 0.;
+                return false;
+            }
         }
         if let Some((i, target)) = state.pending(l) {
             let (c, s) = layout(aspect);
-            let [x, y] = l.stitches[i].position;
+            let [x, y] = bottom(l, i);
             let start = [c[0] + (2. * x - 1.) * s[0], c[1] + (1. - 2. * y) * s[1]];
             self.phase = Phase::Wind(i, Thread::new(start, slot(l, target), 12));
             self.target = target;
@@ -122,6 +150,30 @@ mod tests {
         assert!(!q.reduced);
     }
     #[test]
+    fn every_rack_cell_fits_and_accepts_touch_near_its_edges() {
+        for (n, (w, h)) in [(8, 8), (8, 9), (9, 9), (10, 10)].into_iter().enumerate() {
+            let l = thread_core::builtin_level(n);
+            assert_eq!((l.columns, l.rack.len(), l.slots), (w, w * h, 5));
+            let [dx, dy] = cell(&l);
+            for (width, height) in [(360., 640.), (720., 1440.), (1080., 2400.)] {
+                for i in 0..l.rack.len() {
+                    let [x, y] = rack(&l, i);
+                    for sx in [-0.43, 0., 0.43] {
+                        for sy in [-0.43, 0., 0.43] {
+                            let px = ((1. + x + dx * sx) * width / 2.).round();
+                            let py = ((1. - y - dy * sy) * height / 2.).round();
+                            assert!(px > 0. && px < width && py > 0. && py < height);
+                            assert_eq!(
+                                hit(&l, px * 2. / width - 1., 1. - py * 2. / height),
+                                Some(i)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn replay_every_tap_and_frame() {
         for n in 0..thread_core::LEVEL_COUNT {
             let l = thread_core::builtin_level(n);
@@ -134,7 +186,12 @@ mod tests {
                 expected.take(&l, i).unwrap();
                 let mut a = Animation::begin(&mut s, &l, i).unwrap();
                 assert!(matches!(a.phase,Phase::Flight(j) if j==i));
-                assert!((0..10000).any(|_| a.advance(&mut s, &l, 0.5, 1. / 60.)));
+                assert!((0..10000).any(|_| {
+                    if let Phase::Fall(x) = a.phase {
+                        assert!(!s.stacks[x].is_empty())
+                    }
+                    a.advance(&mut s, &l, 0.5, 1. / 60.)
+                }));
                 assert_eq!(expected, s);
             }
             assert!(s.won());

@@ -11,7 +11,7 @@ Create and securely back up a release keystore. Keep the same key for all update
 - ANDROID_KEY_ALIAS
 - ANDROID_KEY_PASSWORD
 
-The first secret contains the base64-encoded keystore. CI removes the temporary keystore after building. Pull requests use a temporary debug key. Main builds require all four secrets. The Android emulator installs and exercises the signed build before release. Screenshots are retained in the android-screens workflow artifact.
+The first secret contains the base64-encoded keystore. CI removes the temporary keystore after building. Pull requests use a temporary debug key. Main builds require all four secrets. The Android emulator checks in-place installation over the latest public APK with a matching certificate, then runs a fresh tutorial, all 64 Bloom taps, a Leaf deadlock, undo and resume before release. Screenshots are retained in the android-screens workflow artifact.
 
 For a local signed release, set THREADBLOOM_KEYSTORE, THREADBLOOM_STORE_PASSWORD, THREADBLOOM_KEY_ALIAS and THREADBLOOM_KEY_PASSWORD before running gradle :app:assembleRelease in android. Set THREADBLOOM_VERSION and THREADBLOOM_VERSION_CODE to override local version defaults.
 

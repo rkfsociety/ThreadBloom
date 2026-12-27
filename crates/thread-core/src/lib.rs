@@ -7,6 +7,7 @@ pub struct Stitch {
     pub id: u32,
     pub position: [f32; 2],
     pub color: u32,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub length: u32,
     #[serde(default)]
     pub requires: Vec<u32>,
@@ -17,8 +18,11 @@ pub struct Level {
     pub name: String,
     /// RGB colors encoded as 0xRRGGBB.
     pub palette: Vec<u32>,
-    pub spool_capacity: u32,
+
     pub columns: usize,
+    /// Side of one patch in normalized picture coordinates.
+    #[serde(default = "default_cell_size")]
+    pub cell_size: f32,
     /// Palette indices in fixed row-major order.
     pub rack: Vec<u32>,
     pub slots: usize,
@@ -35,35 +39,67 @@ pub struct Obstacle {
     pub unlock_after: Vec<u32>,
 }
 impl Obstacle {
-    fn covers(&self, p: [f32; 2]) -> bool {
+    pub fn covers(&self, p: [f32; 2]) -> bool {
         let [x, y, w, h] = self.rect;
         p[0] >= x && p[0] <= x + w && p[1] >= y && p[1] <= y + h
     }
 }
 
+fn one() -> u32 {
+    1
+}
+fn is_one(v: &u32) -> bool {
+    *v == 1
+}
+fn default_cell_size() -> f32 {
+    0.1
+}
+
 impl Level {
+    pub fn side(&self) -> usize {
+        (1. / self.cell_size).round() as usize
+    }
+    pub fn column(&self, s: &Stitch) -> usize {
+        ((s.position[0] * self.side() as f32) as usize).min(self.side() - 1)
+    }
+    fn stacks(&self) -> Vec<Vec<usize>> {
+        let mut cols = vec![Vec::new(); self.side()];
+        for (i, s) in self.stitches.iter().enumerate() {
+            cols[self.column(s)].push(i)
+        }
+        for col in &mut cols {
+            col.sort_unstable_by(|&i, &j| {
+                self.stitches[i].position[1].total_cmp(&self.stitches[j].position[1])
+            });
+        }
+        cols
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        if self.palette.is_empty()
-            || !(1..=6).contains(&self.slots)
-            || self.spool_capacity == 0
+        if !self.cell_size.is_finite()
+            || self.cell_size <= 0.
+            || self.cell_size > 0.5
+            || self.palette.is_empty()
+            || self.slots != 5
+            || !(2..=64).contains(&self.side())
+            || (self.side() as f32 * self.cell_size - 1.).abs() > 0.001
             || self.stitches.is_empty()
             || self.palette.iter().any(|&v| v > 0xffffff)
-            || !(1..=6).contains(&self.columns)
-            || self.rack.is_empty()
-            || self.rack.len() > self.columns * 4
+            || !(8..=16).contains(&self.columns)
+            || !self.rack.len().is_multiple_of(self.columns)
+            || !(8..=16).contains(&(self.rack.len() / self.columns))
             || self.rack.iter().any(|&c| c as usize >= self.palette.len())
         {
-            return Err("invalid palette, stitches, slots, capacity or rack (max 6 by 4)".into());
+            return Err(
+                "expected square pixel grid, five slots and a full 8..16 by 8..16 rack".into(),
+            );
         }
         let mut ids = HashSet::new();
         for s in &self.stitches {
             if !ids.insert(s.id) {
                 return Err(format!("duplicate stitch {}", s.id));
             }
-            if s.color as usize >= self.palette.len()
-                || s.length == 0
-                || s.length > self.spool_capacity
-            {
+            if s.color as usize >= self.palette.len() || s.length != 1 {
                 return Err(format!("invalid color or length on {}", s.id));
             }
             if !s
@@ -74,17 +110,25 @@ impl Level {
                 return Err(format!("invalid position on {}", s.id));
             }
         }
+        let mut below = vec![None; self.stitches.len()];
+        for col in self.stacks() {
+            let mut rows = HashSet::new();
+            for &i in &col {
+                let row = ((self.stitches[i].position[1] * self.side() as f32) as usize)
+                    .min(self.side() - 1);
+                if !rows.insert(row) {
+                    return Err("duplicate picture cell".into());
+                }
+            }
+            for pair in col.windows(2) {
+                below[pair[0]] = Some(self.stitches[pair[1]].id)
+            }
+        }
         for color in 0..self.palette.len() as u32 {
-            let demand: u64 = self
-                .stitches
-                .iter()
-                .filter(|s| s.color == color)
-                .map(|s| u64::from(s.length))
-                .sum();
-            let supply = self.rack.iter().filter(|&&c| c == color).count() as u64
-                * u64::from(self.spool_capacity);
-            if demand > supply {
-                return Err(format!("insufficient spools for color {color}"));
+            let pixels = self.stitches.iter().filter(|s| s.color == color).count();
+            let spools = self.rack.iter().filter(|&&c| c == color).count();
+            if pixels < spools || (pixels > 0 && spools == 0) {
+                return Err(format!("invalid spool count for color {color}"));
             }
         }
         for obstacle in &self.obstacles {
@@ -104,8 +148,9 @@ impl Level {
         let mut done = HashSet::new();
         loop {
             let before = done.len();
-            for s in &self.stitches {
-                if s.requires.iter().all(|id| done.contains(id))
+            for (i, s) in self.stitches.iter().enumerate() {
+                if below[i].is_none_or(|id| done.contains(&id))
+                    && s.requires.iter().all(|id| done.contains(id))
                     && self
                         .obstacles
                         .iter()
@@ -129,12 +174,14 @@ impl Level {
 pub struct Spool {
     pub color: u32,
     pub used: u32,
+    pub capacity: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct State {
     pub taken: Vec<bool>,
     pub removed: Vec<bool>,
+    pub stacks: Vec<Vec<usize>>,
     pub slots: Vec<Option<Spool>>,
 }
 
@@ -142,18 +189,19 @@ impl State {
     pub fn new(level: &Level) -> Self {
         Self {
             taken: vec![false; level.rack.len()],
+            stacks: level.stacks(),
             removed: vec![false; level.stitches.len()],
             slots: vec![None; level.slots],
         }
     }
     pub fn won(&self) -> bool {
-        self.removed.iter().all(|v| *v)
+        self.stacks.iter().all(Vec::is_empty)
     }
     pub fn exposed(&self, level: &Level, index: usize) -> bool {
         let Some(s) = level.stitches.get(index) else {
             return false;
         };
-        if self.removed[index] {
+        if self.stacks[level.column(s)].last() != Some(&index) {
             return false;
         }
         if !s.requires.iter().all(|id| {
@@ -205,17 +253,41 @@ impl State {
     }
     /// Only active spools compete. File order breaks stitch ties, then lowest slot.
     pub fn pending(&self, level: &Level) -> Option<(usize, usize)> {
-        level.stitches.iter().enumerate().find_map(|(i, s)| {
-            if self.removed[i] {
-                return None;
-            }
-            let slot = self.slots.iter().position(|v| {
-                v.as_ref().is_some_and(|p| {
-                    p.color == s.color && p.used <= level.spool_capacity - s.length
-                })
-            })?;
-            self.exposed(level, i).then_some((i, slot))
-        })
+        self.stacks
+            .iter()
+            .filter_map(|col| {
+                let &i = col.last()?;
+                let slot = self.slots.iter().position(|v| {
+                    v.as_ref()
+                        .is_some_and(|p| p.color == level.stitches[i].color)
+                })?;
+                self.exposed(level, i).then_some((i, slot))
+            })
+            .min()
+    }
+    /// Already assigned, unwound pixels belong to active spools. Divide
+    /// only the unreserved remainder among matching rack cells, rounding up.
+    fn capacity(&self, level: &Level, color: u32) -> u32 {
+        let pixels = level
+            .stitches
+            .iter()
+            .zip(&self.removed)
+            .filter(|(s, r)| !**r && s.color == color)
+            .count() as u32;
+        let reserved: u32 = self
+            .slots
+            .iter()
+            .flatten()
+            .filter(|p| p.color == color)
+            .map(|p| p.capacity - p.used)
+            .sum();
+        let count = level
+            .rack
+            .iter()
+            .zip(&self.taken)
+            .filter(|(c, t)| **c == color && !**t)
+            .count() as u32;
+        (pixels - reserved).div_ceil(count)
     }
     pub fn lost(&self, level: &Level) -> bool {
         !self.won()
@@ -232,19 +304,22 @@ impl State {
             .iter()
             .position(Option::is_none)
             .ok_or("full slots")?;
+        let capacity = self.capacity(level, level.rack[i]);
         self.taken[i] = true;
         self.slots[slot] = Some(Spool {
             color: level.rack[i],
             used: 0,
+            capacity,
         });
         Ok(slot)
     }
     pub fn wind(&mut self, level: &Level) -> Option<(usize, usize)> {
         let (i, slot) = self.pending(level)?;
+        self.stacks[level.column(&level.stitches[i])].pop();
         self.removed[i] = true;
         let spool = self.slots[slot].as_mut().unwrap();
-        spool.used += level.stitches[i].length;
-        if spool.used == level.spool_capacity {
+        spool.used += 1;
+        if spool.used == spool.capacity {
             self.slots[slot] = None
         }
         Some((i, slot))
@@ -273,6 +348,17 @@ pub struct SearchReport {
 /// One edge is a rack tap plus all forced winding, identical to the client.
 pub fn solve_detailed(level: &Level, budget: usize) -> Result<SearchReport, String> {
     level.validate()?;
+    // Constructed levels often carry a simple row-major witness.
+    if budget >= level.rack.len() {
+        let mut replay = State::new(level);
+        if (0..level.rack.len()).all(|i| replay.take(level, i).is_ok()) && replay.won() {
+            return Ok(SearchReport {
+                status: SearchStatus::Solved,
+                path: Some((0..level.rack.len()).collect()),
+                expanded: level.rack.len(),
+            });
+        }
+    }
     let mut stack = vec![(State::new(level), vec![])];
     let mut seen = HashSet::new();
     while let Some((state, path)) = stack.pop() {
@@ -452,125 +538,104 @@ mod tests {
         assert!(state.take(&l, l.columns).is_err());
     }
     #[test]
-    fn gate_and_spool_rules() {
-        let level = demo_level();
-        let mut state = State::new(&level);
-        assert_eq!(state.pending(&level), None);
-        state.activate(&level, 0).unwrap();
-        assert!(state.unlocked(&level, level.columns));
-        assert!(!state.unlocked(&level, level.columns + 1));
-        assert!(state.activate(&level, 1).is_err());
-        assert_eq!(state.wind(&level), Some((0, 0)));
-        assert!(state.slots[0].is_none());
-        assert!(state.take(&level, 0).is_err());
-        assert!(!state.obstacle_open(&level, &level.obstacles[0]));
-        state.take(&level, 1).unwrap();
-        assert!(state.obstacle_open(&level, &level.obstacles[0]));
+    fn gravity_exposes_only_the_lowest_thread() {
+        let l = demo_level();
+        let mut s = State::new(&l);
+        let bottom = s.stacks[0].last().copied().unwrap();
+        let above = s.stacks[0][l.side() - 2];
+        assert!(!s.exposed(&l, above));
+        assert!(s.exposed(&l, bottom));
+        assert!(s.pending(&l).is_none());
+        let next_column = s.stacks[1].clone();
+        s.activate(&l, 0).unwrap();
+        assert_eq!(s.wind(&l), Some((bottom, 0)));
+        assert_eq!(s.slots[0].as_ref().unwrap().used, 1);
+        assert!(s.exposed(&l, above));
+        assert_eq!(next_column, s.stacks[1]);
+        assert!(s.activate(&l, 1).is_err());
     }
     #[test]
     fn holes_unlock_only_orthogonal_cells() {
-        let mut l = demo_level();
-        l.columns = 3;
-        l.rack = vec![0; 12];
-        l.slots = 6;
+        let l = demo_level();
         let mut s = State::new(&l);
-        for i in [1, 4, 7, 6] {
+        assert!((0..64).all(|i| s.unlocked(&l, i) == (i < 8)));
+        for i in [1, 9, 17, 16] {
             s.take(&l, i).unwrap();
         }
-        assert!(s.unlocked(&l, 3) && s.unlocked(&l, 5) && s.unlocked(&l, 8) && s.unlocked(&l, 10));
-        assert!(!s.unlocked(&l, 11));
+        assert!(
+            s.unlocked(&l, 8) && s.unlocked(&l, 10) && s.unlocked(&l, 18) && s.unlocked(&l, 25)
+        );
+        assert!(!s.unlocked(&l, 15) && !s.unlocked(&l, 26));
         assert_eq!(s.taken.iter().filter(|v| **v).count(), 4);
     }
     #[test]
+    fn blocked_spools_reserve_only_their_own_share() {
+        let l = builtin_level(1);
+        let mut state = State::new(&l);
+        let mut unreserved = l.stitches.iter().filter(|s| s.color == 0).count() as u32;
+        let mut count = l.rack.iter().filter(|&&c| c == 0).count() as u32;
+        for i in (0..8).filter(|&i| l.rack[i] == 0).take(5) {
+            let j = state.activate(&l, i).unwrap();
+            let quota = state.slots[j].as_ref().unwrap().capacity;
+            assert_eq!(quota, unreserved.div_ceil(count));
+            unreserved -= quota;
+            count -= 1;
+        }
+        assert!(state.lost(&l));
+        assert!(state.activate(&l, 0).is_err());
+    }
+    #[test]
     fn search_distinguishes_dead_ends_and_budget() {
-        let mut level = demo_level();
-        level.stitches.truncate(2);
-        level.stitches[0].length = 1;
-        level.stitches[0].requires.clear();
-        level.stitches[1].requires.clear();
-        level.stitches[0].color = 0;
-        level.stitches[1].color = 1;
-        level.obstacles.clear();
-        level.slots = 1;
-        level.spool_capacity = 2;
-        level.rack = vec![0, 1];
+        let mut l = builtin_level(1);
+        l.rack.fill(0);
+        l.rack[64..69].copy_from_slice(&[1, 2, 3, 4, 5]);
         assert_eq!(
-            solve_detailed(&level, 0).unwrap().status,
+            solve_detailed(&l, 0).unwrap().status,
             SearchStatus::BudgetExceeded
         );
         assert_eq!(
-            solve_detailed(&level, 100).unwrap().status,
+            solve_detailed(&l, 10000).unwrap().status,
             SearchStatus::Unsolvable
         );
     }
     #[test]
+    fn detects_gate_cycles() {
+        let mut l = builtin_level(1);
+        l.obstacles[0].unlock_after = vec![l.stitches[2].id];
+        assert!(l.validate().is_err());
+        assert!(solve(&l, 100).is_none());
+    }
+    #[test]
+    fn grid_and_unit_contract() {
+        let mut l = demo_level();
+        l.slots = 4;
+        assert!(l.validate().is_err());
+        l.slots = 5;
+        l.stitches[0].length = 2;
+        assert!(l.validate().is_err());
+        l.stitches[0].length = 1;
+        l.rack.pop();
+        assert!(l.validate().is_err());
+    }
+    #[test]
     fn generated_dependency_graphs_preserve_rules() {
         for seed in 0..64u32 {
-            let mut rng = seed + 1;
-            let mut next = || {
-                rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                rng
-            };
-            let mut level = demo_level();
-            level.stitches.clear();
-            level.obstacles.clear();
-            level.slots = level.palette.len();
-            level.spool_capacity = 4;
-            level.columns = 6;
-            level.rack = (0..24).map(|i| i % 4).collect();
-            for id in 0..24 {
-                let requires = if id > 0 && next() % 3 != 0 {
-                    vec![next() % id]
-                } else {
-                    vec![]
-                };
-                level.stitches.push(Stitch {
-                    id,
-                    position: [(id % 6) as f32 / 6., (id / 6) as f32 / 4.],
-                    color: next() % level.palette.len() as u32,
-                    length: 1,
-                    requires,
-                });
+            let mut l = demo_level();
+            for s in &mut l.stitches {
+                if s.id >= 16 && (s.id + seed).is_multiple_of(3) {
+                    s.requires.push(s.id - 16);
+                }
             }
-            level.validate().unwrap();
-            let path = solve(&level, 10_000).unwrap();
-            let mut state = State::new(&level);
-            for i in path {
-                assert!(state.unlocked(&level, i));
-                state.take(&level, i).unwrap();
-                assert!(state.take(&level, i).is_err());
-                assert!(state
-                    .slots
-                    .iter()
-                    .flatten()
-                    .all(|s| s.used < level.spool_capacity));
+            // IDs rise downwards, so requiring the pixel above is a cycle.
+            assert!(l.validate().is_err());
+            for s in &mut l.stitches {
+                s.requires.clear();
+                if s.id < 240 && (s.id + seed).is_multiple_of(3) {
+                    s.requires.push(s.id + 16);
+                }
             }
-            assert!(state.won());
+            assert!(solve(&l, 1000).is_some());
         }
-    }
-    #[test]
-    fn detects_gate_cycles() {
-        let mut level = demo_level();
-        level.obstacles[0].unlock_after = vec![11];
-        assert!(level.validate().is_err());
-        assert!(solve(&level, 100).is_none());
-    }
-    #[test]
-    fn blocked_slots_lose_only_after_winding() {
-        let l = builtin_level(3);
-        let mut s = State::new(&l);
-        s.take(&l, 0).unwrap();
-        assert!(!s.lost(&l));
-        let before = s.clone();
-        s.take(&l, 3).unwrap();
-        assert!(s.lost(&l));
-        assert!(s.take(&l, 1).is_err());
-        s = before;
-        s.activate(&l, 1).unwrap();
-        assert!(!s.lost(&l));
-        assert!(s.slots.iter().all(Option::is_some));
-        while s.wind(&l).is_some() {}
-        assert!(!s.lost(&l));
     }
     #[test]
     fn thread_pins_endpoints() {

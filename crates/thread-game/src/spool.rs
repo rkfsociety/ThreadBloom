@@ -46,9 +46,9 @@ impl Spools {
             (0.48, 0.61),
             (0.72, 0.66),
             (0.72, 0.85),
-            (0.18, 0.85),
-            (0.18, 0.68),
-            (0., 0.68),
+            (0.3, 0.85),
+            (0.3, 0.60),
+            (0., 0.60),
         ];
         let mut vertices = Vec::new();
         let mut mesh_range = |sides: usize| {
@@ -66,7 +66,16 @@ impl Spools {
                         Vertex {
                             position: [r * cos, y, r * sin],
                             normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
-                            material: [if i == 3 { 1. } else { 0. }, y],
+                            material: [
+                                if i == 3 {
+                                    1.
+                                } else if i >= 7 {
+                                    2.
+                                } else {
+                                    0.
+                                },
+                                y,
+                            ],
                         }
                     };
                     let a = make(r0, y0, j);
