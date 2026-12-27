@@ -541,7 +541,7 @@ impl Gpu {
             );
         }
         let spool_start = instances.len() as u32;
-        instances.extend(self.spool_scratch.drain(..));
+        instances.append(&mut self.spool_scratch);
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
