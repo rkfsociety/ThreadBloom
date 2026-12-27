@@ -196,11 +196,16 @@ def play_bloom():
         if move in (0, 7, 31, 55):
             screen(f"move-{move+1}")
         last = None
-        deadline = time.monotonic() + 15
+        stable_since = None
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             frame = capture()[120*2880:1390*2880]
+            now = time.monotonic()
             if frame != before and frame == last:
-                break
+                if stable_since is not None and now - stable_since >= 2:
+                    break
+            else:
+                stable_since = now
             last = frame
             time.sleep(0.25)
         else:

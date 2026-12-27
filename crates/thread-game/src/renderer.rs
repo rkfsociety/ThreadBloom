@@ -443,11 +443,11 @@ impl Gpu {
             };
             let remaining = (level.rack_count(i) - state.extracted[i]).to_string();
             if level.rack_count(i) > 1 {
-                let px = (dy * 0.012).min(dx * aspect * 0.018);
+                let px = (dy * 0.025).min(dx * aspect * 0.032);
                 self.text(
                     &mut instances,
                     &remaining,
-                    [position[0] + dx * 0.19, position[1] - dy * 0.14 + 6. * px],
+                    [position[0] + dx * 0.30, position[1] + dy * 0.23 + 6. * px],
                     px,
                     aspect,
                 );
@@ -520,20 +520,6 @@ impl Gpu {
         }
         if modal {
             self.spool_scratch.clear()
-        }
-        let fraction =
-            state.removed.iter().filter(|v| **v).count() as f32 / level.stitches.len() as f32;
-        instances.push(Instance {
-            position: [0., 0.056],
-            color: [0.045, 0.10, 0.11, 1.],
-            shape: [7., 0.52, 0.019, 0.],
-        });
-        if fraction > 0. {
-            instances.push(Instance {
-                position: [-0.5 + 0.5 * fraction, 0.056],
-                color: [0.18, 0.72, 0.60, 1.],
-                shape: [6., 0.5 * fraction, 0.013, 0.],
-            });
         }
         for animation in animations.iter().flatten() {
             if let Animation {

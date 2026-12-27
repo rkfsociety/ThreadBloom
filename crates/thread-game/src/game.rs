@@ -337,7 +337,7 @@ impl App {
                 );
             }
         }
-        let dt = elapsed.unwrap_or(1. / 60.).min(0.05);
+        let dt = elapsed.unwrap_or(1. / 60.).min(0.5);
         let was_animating = self.game.animation.is_some();
         self.game.tick(dt);
         if was_animating && self.game.animation.is_none() && self.game.state.won() {

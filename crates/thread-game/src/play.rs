@@ -309,13 +309,33 @@ impl Animations {
         aspect: f32,
         dt: f32,
     ) -> Vec<crate::progress::Action> {
+        let mut events = Vec::new();
+        let mut remaining = dt.clamp(0., 0.5);
+        while remaining > 0.00001 {
+            let step = remaining.min(WIND_STEP);
+            self.tick_step(state, level, aspect, step, &mut events);
+            remaining -= step;
+            if self.is_none() {
+                break;
+            }
+        }
+        events
+    }
+
+    fn tick_step(
+        &mut self,
+        state: &mut State,
+        level: &Level,
+        aspect: f32,
+        dt: f32,
+        events: &mut Vec<crate::progress::Action>,
+    ) {
         use crate::progress::Action;
         self.slots.resize_with(state.slots.len(), || None);
         self.falls.resize(level.side(), 0.);
         for fall in &mut self.falls {
             *fall = (*fall - dt.max(0.) / 0.060).max(0.);
         }
-        let mut events = Vec::new();
         for (slot, animation) in self.slots.iter_mut().enumerate() {
             if let Some(a) = animation {
                 if let Some(i) = a.advance_parallel(aspect, dt, level) {
@@ -381,7 +401,6 @@ impl Animations {
                 self.slots[slot] = None;
             }
         }
-        events
     }
 }
 /// Wall-clock pacing of consecutive animated frames, excluding idle intervals.
@@ -416,7 +435,14 @@ impl Quality {
         let switch = if self.reduced { dt < 0.020 } else { dt > 0.028 };
         if switch {
             self.streak += 1;
-            if self.streak >= if self.reduced { 60 } else { 12 } {
+            let threshold = if self.reduced {
+                60
+            } else if dt > 0.10 {
+                2
+            } else {
+                12
+            };
+            if self.streak >= threshold {
                 self.reduced = !self.reduced;
                 self.streak = 0;
             }
@@ -638,5 +664,24 @@ mod tests {
             assert!(state.won(), "client scheduling failed for level {index}");
             assert!(state.slots.iter().all(Option::is_none));
         }
+    }
+
+    #[test]
+    fn winding_catches_up_after_slow_frames() {
+        let level = thread_core::builtin_level(0);
+        let mut fast = State::new(&level);
+        let mut slow = fast.clone();
+        let mut fast_animation = Animations::default();
+        let mut slow_animation = Animations::default();
+        fast_animation.insert(Animation::begin(&mut fast, &level, 0).unwrap(), level.slots);
+        slow_animation.insert(Animation::begin(&mut slow, &level, 0).unwrap(), level.slots);
+        for _ in 0..180 {
+            fast_animation.tick(&mut fast, &level, 0.5, 1. / 60.);
+        }
+        for _ in 0..6 {
+            slow_animation.tick(&mut slow, &level, 0.5, 0.5);
+        }
+        assert!(fast_animation.is_none() && slow_animation.is_none());
+        assert_eq!(fast, slow);
     }
 }
