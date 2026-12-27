@@ -12,6 +12,7 @@ New levels use equal-capacity spools of at least 30 threads and 5–8 slots.
 Short pictures contain 2,304–4,096 threads and 64–72 spools. Larger
 pictures contain 16,384 threads and 128 spools. The campaign moves through
 easy, medium, hard and nightmare pictures before returning to easy ones.
+Dense boards use a texture-backed WGSL renderer with screen-size filtering.
 The level picker preserves progress per level. Existing started runs retain
 their previous layouts. Imports are session-only.
 

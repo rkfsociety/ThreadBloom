@@ -328,7 +328,7 @@ impl App {
             .last_frame
             .replace(now)
             .map(|last| (now - last).as_secs_f32());
-        if continuous {
+        if continuous && self.game.animation.is_some() {
             if let Some((mean, worst)) = elapsed.and_then(|dt| self.pacing.sample(dt)) {
                 eprintln!(
                     "ThreadBloom frame pacing: mean {:.2} ms, worst {:.2} ms",
@@ -340,6 +340,15 @@ impl App {
         let dt = elapsed.unwrap_or(1. / 60.).min(0.5);
         let was_animating = self.game.animation.is_some();
         self.game.tick(dt);
+        if was_animating && self.game.animation.is_none() {
+            if let Some((frames, mean, worst)) = self.pacing.finish() {
+                eprintln!(
+                    "ThreadBloom animation pacing: {frames} frames, mean {:.2} ms, worst {:.2} ms",
+                    mean * 1000.,
+                    worst * 1000.
+                );
+            }
+        }
         if was_animating && self.game.animation.is_none() && self.game.state.won() {
             self.celebration = Some(now);
         }

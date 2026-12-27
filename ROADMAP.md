@@ -136,3 +136,9 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Refine lathed spool rims, yarn shading, queue openings and stitch filtering.
 - [ ] Verify signed APK import, 128×128 screenshots and emulator memory in the release workflow.
 - [ ] Measure sustained frame pacing, thermal behavior and subjective difficulty on physical devices.
+
+## 13. Dense board rendering
+
+- [x] Add a texture-backed dense board pipeline with per-column fall and winding controls.
+- [x] Filter stitch relief at small screen sizes and report animation frame intervals.
+- [ ] Inspect signed APK screenshots and measured frame pacing from the release workflow.

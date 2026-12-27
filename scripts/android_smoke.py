@@ -181,10 +181,34 @@ def smoke_dense_import():
             adb("shell", "wm", "size", "720x1440")
             adb("shell", "wm", "density", "280")
             time.sleep(5)
+        def pacing_lines():
+            logs = adb("logcat", "-d", "-s", "RustStdoutStderr:I").decode("utf-8", "replace")
+            return [line for line in logs.splitlines() if "ThreadBloom animation pacing:" in line]
+        previous_pacing = pacing_lines()
         for cell in (0, 1, 2):
             tap(round(14.4 + (cell + 0.5) * 86.4), 891, 0)
         time.sleep(4)
         screen("dense-128-parallel")
+        # Wait for the dense board's winding to settle, then collect its
+        # measured frame intervals from the native client.
+        last, stable_since = None, None
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            frame = capture()[120*2880:1390*2880]
+            now = time.monotonic()
+            if frame == last:
+                if stable_since is not None and now - stable_since >= 2:
+                    break
+            else:
+                stable_since = now
+            last = frame
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("Dense winding did not settle")
+        pacing = pacing_lines()
+        if not pacing or (previous_pacing and pacing[-1] == previous_pacing[-1]):
+            raise RuntimeError("No native animation pacing measurement")
+        print("Dense picture", pacing[-1], flush=True)
         memory = adb("shell", "dumpsys", "meminfo", PACKAGE).decode("utf-8", "replace")
         print("Dense picture memory:", " | ".join(
             line.strip() for line in memory.splitlines()

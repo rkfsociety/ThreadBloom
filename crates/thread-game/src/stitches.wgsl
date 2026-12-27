@@ -46,11 +46,10 @@ struct Vertex {
         // Fade fine fibers below pixel size to avoid shimmering on dense art.
         let detail = 1. - smoothstep(0.10, 0.65, fwidth(p.x) + fwidth(p.y));
         let twist = detail * (0.065*sin(cell.x*22.+cell.y*9.) + 0.035*sin(cell.x*39.-cell.y*12.));
-        c = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.12,0.10,0.075)*pow(light,4.);
-        let band=p.x*3.4+in.pattern*0.5;
-        if p.y < -0.78 && abs(band-round(band))<0.24 && band > -0.5 && band < in.pattern+0.5 {
-            c *= 0.43;
-        }
+        let shaded = c*(0.46+0.61*light+twist+0.1*cell.y)+vec3(0.12,0.10,0.075)*pow(light,4.);
+        let footprint = max(fwidth(p.x),fwidth(p.y));
+        let relief = 1.-smoothstep(0.38,1.15,footprint);
+        c = mix(c*0.98,shaded,0.12+0.88*relief);
     } else if in.kind < 2.5 {
         return vec4(c, in.color.a*max(0.,1.-dot(p,p)));
     } else if in.kind < 3.5 {

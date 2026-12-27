@@ -1,5 +1,7 @@
 //! Android client. Platform-independent rules live in thread-core.
 #[cfg(target_os = "android")]
+mod board;
+#[cfg(target_os = "android")]
 mod game;
 #[cfg(any(target_os = "android", test))]
 mod import;
@@ -24,7 +26,11 @@ pub fn android_main(android_app: android_activity::AndroidApp) {
 mod tests {
     #[test]
     fn shader_is_valid() {
-        for source in [include_str!("stitches.wgsl"), include_str!("spool.wgsl")] {
+        for source in [
+            include_str!("stitches.wgsl"),
+            include_str!("spool.wgsl"),
+            include_str!("board.wgsl"),
+        ] {
             let module = naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
             naga::valid::Validator::new(

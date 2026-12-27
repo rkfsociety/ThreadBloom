@@ -409,18 +409,37 @@ pub struct FramePacing {
     count: u32,
     total: f32,
     worst: f32,
+    run_count: u32,
+    run_total: f32,
+    run_worst: f32,
 }
 impl FramePacing {
     pub fn sample(&mut self, dt: f32) -> Option<(f32, f32)> {
         self.count += 1;
         self.total += dt;
         self.worst = self.worst.max(dt);
+        self.run_count += 1;
+        self.run_total += dt;
+        self.run_worst = self.run_worst.max(dt);
         if self.count < 120 {
             return None;
         }
         let result = (self.total / self.count as f32, self.worst);
-        *self = Self::default();
+        self.count = 0;
+        self.total = 0.;
+        self.worst = 0.;
         Some(result)
+    }
+    pub fn finish(&mut self) -> Option<(u32, f32, f32)> {
+        let result = (self.run_count > 0).then(|| {
+            (
+                self.run_count,
+                self.run_total / self.run_count as f32,
+                self.run_worst,
+            )
+        });
+        *self = Self::default();
+        result
     }
 }
 
@@ -550,6 +569,11 @@ mod tests {
         assert!((mean - 0.0101667).abs() < 0.00001);
         assert_eq!(worst, 0.03);
         assert!(pacing.sample(0.01).is_none());
+        let (frames, mean, worst) = pacing.finish().unwrap();
+        assert_eq!(frames, 121);
+        assert!((mean - 0.0101653).abs() < 0.00001);
+        assert_eq!(worst, 0.03);
+        assert!(pacing.finish().is_none());
     }
     #[test]
     fn detail_ignores_spikes_and_recovers_after_sustained_fast_frames() {

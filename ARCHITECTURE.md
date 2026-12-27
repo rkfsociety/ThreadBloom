@@ -31,6 +31,11 @@ The launcher shortcut opens a Java activity using the Android document picker. A
 
 wgpu selects a low-power Vulkan or GLES adapter compatible with the Android surface. The device request uses the GLES 3 minimum shader profile with adapter-specific resolution and alignment. WGSL draws the board, stitches, thread segments and interface using instancing. A separate depth-tested pipeline draws original lathed spool meshes. Spools keep the same proportions in rack cells, in flight and in slots. Shading indicates lock and fill without changing geometry. Sustained slow animation frames select the smaller of two prebuilt meshes. A longer recovery window prevents rapid toggling. The adaptive launcher icon is original vector artwork in the Android resources. Android native libraries are linked with 16 KiB page alignment. The play screen uses icons and queue counts. The level picker uses localized labels.
 
+Boards above 64×64 use one textured quad. The client uploads the color grid
+when the settled stitches change and a small control row for column falls and
+active winding. The shader draws the stitch relief and reduces fine detail
+when a stitch covers only a few screen pixels.
+
 Rendering is requested on input, resize, recovery and during thread animation. Idle scenes do not continuously redraw. Device loss and outdated surfaces trigger reconfiguration or recreation. Physical-device profiling is still required to establish frame time, thermal behavior and battery use.
 
 ## Rules and content

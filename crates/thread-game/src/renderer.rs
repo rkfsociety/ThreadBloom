@@ -1,5 +1,6 @@
 //! Mobile GPU rendering, instanced embroidery and interface geometry.
 use crate::{
+    board::Board,
     play::{self, Animation, Phase},
     progress, spool,
 };
@@ -69,6 +70,7 @@ pub(crate) struct Gpu {
     marker_cache: Arc<Vec<Option<play::BottomMarker>>>,
     pub(crate) quality: play::Quality,
     spools: spool::Spools,
+    board: Board,
     pub(crate) lost: Arc<AtomicBool>,
 }
 impl Gpu {
@@ -142,6 +144,7 @@ impl Gpu {
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview: None, cache: None,
         });
         let spools = spool::Spools::new(&device, &config);
+        let board = Board::new(&device, config.format);
         let capacity = 1024;
         let instances = Self::instance_buffer(&device, capacity);
         Self {
@@ -164,6 +167,7 @@ impl Gpu {
             marker_cache: Arc::new(Vec::new()),
             quality: play::Quality::default(),
             spools,
+            board,
             lost,
         }
     }
@@ -300,7 +304,19 @@ impl Gpu {
         if self.marker_level != level_key || self.marker_removed != state.removed {
             self.marker_level = level_key;
             self.marker_removed.clone_from(&state.removed);
-            self.marker_cache = Arc::new(play::bottom_markers(level, state));
+            self.marker_cache = Arc::new(if level.side() > 64 {
+                let mut markers = vec![None; level.stitches.len()];
+                for col in &state.stacks {
+                    if let Some(&i) = col.last() {
+                        if !state.exposed(level, i) {
+                            markers[i] = Some(play::BottomMarker::Blocked);
+                        }
+                    }
+                }
+                markers
+            } else {
+                play::bottom_markers(level, state)
+            });
         }
         let bottom_markers = Arc::clone(&self.marker_cache);
         let gates: Vec<_> = level
@@ -308,7 +324,32 @@ impl Gpu {
             .iter()
             .filter(|o| !state.obstacle_open(level, o))
             .collect();
-        if completion.is_some() && state.won() {
+        let board_index = if level.side() > 64 {
+            let index = instances.len() as u32;
+            instances.push(Instance {
+                position: center,
+                color: [1.; 4],
+                shape: [0., size[0], size[1], level.side() as f32],
+            });
+            self.board.update(
+                &self.queue,
+                crate::board::BoardScene {
+                    level,
+                    state,
+                    markers: &bottom_markers,
+                    falls,
+                    animations,
+                    original: completion.is_some() && state.won(),
+                },
+            );
+            Some(index)
+        } else {
+            self.board.invalidate();
+            None
+        };
+        if board_index.is_some() {
+            // Dense boards are drawn in one textured quad below.
+        } else if completion.is_some() && state.won() {
             // The result shows the original artwork after all threads are wound.
             for stitch in &level.stitches {
                 instances.push(Instance {
@@ -998,7 +1039,16 @@ impl Gpu {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_vertex_buffer(0, self.instances.slice(..));
-            pass.draw(0..6, 0..spool_start);
+            if let Some(index) = board_index {
+                pass.draw(0..6, 0..index);
+                pass.set_pipeline(&self.board.pipeline);
+                pass.set_bind_group(0, &self.board.bindings, &[]);
+                pass.draw(0..6, index..index + 1);
+                pass.set_pipeline(&self.pipeline);
+                pass.draw(0..6, index + 1..spool_start);
+            } else {
+                pass.draw(0..6, 0..spool_start);
+            }
         }
         if spool_start < instances.len() as u32 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1111,7 +1161,7 @@ fn glyph(c: char) -> [u8; 7] {
         _ => [0; 7],
     }
 }
-fn rgb(c: u32) -> [f32; 4] {
+pub(crate) fn rgb(c: u32) -> [f32; 4] {
     let channel = |value: u32| {
         let v = (value & 255) as f32 / 255.;
         v * v
