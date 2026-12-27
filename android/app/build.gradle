@@ -1,0 +1,15 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'io.github.rkfsociety.threadbloom'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.github.rkfsociety.threadbloom'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+}

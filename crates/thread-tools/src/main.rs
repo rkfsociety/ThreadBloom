@@ -1,0 +1,143 @@
+use std::{env, fs, process};
+use thread_core::{solve, Level, Stitch};
+
+fn read_level(path: &str) -> Result<Level, String> {
+    let l: Level = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    l.validate()?;
+    Ok(l)
+}
+fn save(path: &str, level: &Level) -> Result<(), String> {
+    level.validate()?;
+    let data = serde_json::to_string_pretty(level).map_err(|e| e.to_string())?;
+    fs::write(path, format!("{data}\n")).map_err(|e| e.to_string())
+}
+fn number(s: &str) -> Result<u32, String> {
+    s.parse().map_err(|_| format!("invalid number: {s}"))
+}
+
+fn generate(input: &str, size: u32) -> Result<Level, String> {
+    if !(2..=16).contains(&size) {
+        return Err("size must be 2..16".into());
+    }
+    let img = image::open(input)
+        .map_err(|e| e.to_string())?
+        .resize_exact(size, size, image::imageops::FilterType::Triangle)
+        .to_rgb8();
+    let mut counts = std::collections::BTreeMap::<u32, usize>::new();
+    let quantize = |p: &image::Rgb<u8>| -> u32 {
+        ((p[0] as u32 & 0xE0) << 16) | ((p[1] as u32 & 0xE0) << 8) | (p[2] as u32 & 0xE0)
+    };
+    for p in img.pixels() {
+        *counts.entry(quantize(p)).or_default() += 1;
+    }
+    let mut colors: Vec<_> = counts.into_iter().collect();
+    colors.sort_by_key(|(c, n)| (std::cmp::Reverse(*n), *c));
+    let palette: Vec<u32> = colors.iter().take(6).map(|p| p.0).collect();
+    let mut stitches = Vec::new();
+    for (x, y, p) in img.enumerate_pixels() {
+        let c = quantize(p);
+        let distance = |q: u32| -> i32 {
+            [0, 8, 16]
+                .into_iter()
+                .map(|s| {
+                    let d = ((c >> s) & 255) as i32 - ((q >> s) & 255) as i32;
+                    d * d
+                })
+                .sum()
+        };
+        let color = palette
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, q)| distance(**q))
+            .unwrap()
+            .0;
+        let id = y * size + x;
+        let requires = if y > 0 { vec![id - size] } else { vec![] };
+        stitches.push(Stitch {
+            id,
+            position: [
+                (x as f32 + 0.5) / size as f32,
+                (y as f32 + 0.5) / size as f32,
+            ],
+            color: color as u32,
+            length: 1,
+            requires,
+        });
+    }
+    // A slot per color guarantees that color allocation cannot deadlock.
+    Ok(Level {
+        name: "Image level".into(),
+        slots: palette.len(),
+        palette,
+        spool_capacity: 8,
+        stitches,
+        obstacles: vec![],
+    })
+}
+fn run(args: &[String]) -> Result<(), String> {
+    match args {
+        [cmd, file] if cmd == "validate" => { read_level(file)?; println!("Valid"); }
+        [cmd, file] if cmd == "solve" => {
+            let l = read_level(file)?;
+            let path = solve(&l, 100_000).ok_or("no solution found within search budget")?;
+            println!("{}", serde_json::to_string(&path.iter().map(|&i| l.stitches[i].id).collect::<Vec<_>>()).unwrap());
+        }
+        [cmd, input, output, size] if cmd == "generate" => save(output, &generate(input, number(size)?)?)?,
+        [cmd, input, output, op, rest @ ..] if cmd == "edit" => {
+            let mut l = read_level(input)?;
+            match (op.as_str(), rest) {
+                ("remove", [id]) => {
+                    let id = number(id)?;
+                    if l.stitches.iter().any(|s| s.requires.contains(&id)) { return Err("stitch is required by another stitch".into()); }
+                    let n = l.stitches.len();
+                    l.stitches.retain(|s| s.id != id);
+                    if n == l.stitches.len() { return Err("unknown stitch".into()); }
+                }
+                ("add", [id, x, y, color]) => {
+                    l.stitches.push(Stitch { id: number(id)?, position: [x.parse().map_err(|_| "invalid x")?, y.parse().map_err(|_| "invalid y")?],
+                        color: number(color)?, length: 1, requires: vec![] });
+                }
+                ("link", [id, required]) | ("unlink", [id, required]) => {
+                    let id = number(id)?;
+                    let required = number(required)?;
+                    let s = l.stitches.iter_mut().find(|s| s.id == id).ok_or("unknown stitch")?;
+                    if op == "link" { if !s.requires.contains(&required) { s.requires.push(required); } }
+                    else { s.requires.retain(|v| *v != required); }
+                }
+                _ => return Err("edit operation: add ID X Y COLOR | remove ID | link ID REQUIRED | unlink ID REQUIRED".into()),
+            }
+            save(output, &l)?;
+        }
+        _ => return Err("usage: thread-tools validate FILE | solve FILE | generate IMAGE OUTPUT SIZE | edit INPUT OUTPUT OP ...".into()),
+    }
+    Ok(())
+}
+fn main() {
+    if let Err(e) = run(&env::args().skip(1).collect::<Vec<_>>()) {
+        eprintln!("{e}");
+        process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn generated_image_validates_and_solves() {
+        let path = env::temp_dir().join(format!("threadbloom-test-{}.png", process::id()));
+        let mut image = image::RgbImage::new(4, 4);
+        for (x, _, pixel) in image.enumerate_pixels_mut() {
+            *pixel = if x < 2 {
+                image::Rgb([240, 32, 32])
+            } else {
+                image::Rgb([32, 32, 240])
+            };
+        }
+        image.save(&path).unwrap();
+        let level = generate(path.to_str().unwrap(), 4).unwrap();
+        fs::remove_file(path).unwrap();
+        level.validate().unwrap();
+        assert_eq!(solve(&level, 1000).unwrap().len(), 16);
+    }
+}

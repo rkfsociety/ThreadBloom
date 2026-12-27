@@ -1,0 +1,122 @@
+//! Lathed spool geometry and depth-tested rendering pipeline.
+use wgpu::util::DeviceExt;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Vertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    material: [f32; 2],
+}
+
+pub struct Spools {
+    pub pipeline: wgpu::RenderPipeline,
+    pub mesh: wgpu::Buffer,
+    pub count: u32,
+    pub depth: wgpu::TextureView,
+}
+
+impl Spools {
+    pub fn depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Spool depth"),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth24Plus,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    }
+    pub fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Self {
+        // Each profile segment has its own normals for crisp wooden rims.
+        let profile: [(f32, f32); 10] = [
+            (0., -0.85),
+            (0.72, -0.85),
+            (0.72, -0.66),
+            (0.48, -0.61),
+            (0.48, 0.61),
+            (0.72, 0.66),
+            (0.72, 0.85),
+            (0.18, 0.85),
+            (0.18, 0.68),
+            (0., 0.68),
+        ];
+        let mut vertices = Vec::new();
+        const SIDES: usize = 48;
+        for (i, pair) in profile.windows(2).enumerate() {
+            let (r0, y0) = pair[0];
+            let (r1, y1) = pair[1];
+            let dr = r1 - r0;
+            let dy = y1 - y0;
+            let norm = (dr * dr + dy * dy).sqrt();
+            for j in 0..SIDES {
+                let make = |r: f32, y: f32, k: usize| {
+                    let angle = k as f32 * std::f32::consts::TAU / SIDES as f32;
+                    let (sin, cos) = angle.sin_cos();
+                    Vertex {
+                        position: [r * cos, y, r * sin],
+                        normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
+                        material: [if i == 3 { 1. } else { 0. }, y],
+                    }
+                };
+                let a = make(r0, y0, j);
+                let b = make(r1, y1, j);
+                let c = make(r1, y1, j + 1);
+                let d = make(r0, y0, j + 1);
+                vertices.extend_from_slice(&[a, b, c, a, c, d]);
+            }
+        }
+        let count = vertices.len() as u32;
+        let mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Lathed spool"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Spool"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("spool.wgsl").into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Spools"), layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader, entry_point: Some("vertex"), compilation_options: Default::default(),
+                buffers: &[
+                    wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![3 => Float32x3, 4 => Float32x3, 5 => Float32x2],
+                    },
+                    wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<super::Instance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4],
+                    },
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader, entry_point: Some("fragment"), compilation_options: Default::default(),
+                targets: &[Some(config.format.into())],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24Plus, depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias: Default::default(),
+            }),
+            multisample: Default::default(), multiview: None, cache: None,
+        });
+        Self {
+            pipeline,
+            mesh,
+            count,
+            depth: Self::depth(device, config.width, config.height),
+        }
+    }
+}
