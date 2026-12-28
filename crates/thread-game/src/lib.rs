@@ -2,6 +2,10 @@
 #[cfg(target_os = "android")]
 mod board;
 #[cfg(any(target_os = "android", test))]
+mod board_cache;
+#[cfg(any(target_os = "android", test))]
+mod color;
+#[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod font;
 #[cfg(target_os = "android")]
@@ -11,6 +15,8 @@ mod import;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod play;
+#[cfg(any(target_os = "android", test))]
+mod preview;
 #[cfg(any(target_os = "android", test))]
 mod progress;
 #[cfg(target_os = "android")]

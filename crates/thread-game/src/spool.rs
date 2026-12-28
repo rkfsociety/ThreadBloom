@@ -112,6 +112,26 @@ impl Spools {
                     indices.extend_from_slice(&[a, b, c, a, c, d]);
                 }
             }
+            // The growing yarn has a closed upper face. It scales with
+            // the cylinder and intersects the wooden spindle cleanly.
+            let base = vertices.len() as u32;
+            vertices.push(Vertex {
+                position: [0., 0.60, 0.],
+                normal: [0., 1., 0.],
+                material: [3., 0.60],
+            });
+            for j in 0..sides {
+                let angle = j as f32 * std::f32::consts::TAU / sides as f32;
+                let (sin, cos) = angle.sin_cos();
+                vertices.push(Vertex {
+                    position: [0.64 * cos, 0.60, 0.64 * sin],
+                    normal: [0., 1., 0.],
+                    material: [3., 0.60],
+                });
+            }
+            for j in 0..sides as u32 {
+                indices.extend_from_slice(&[base, base + 1 + (j + 1) % sides as u32, base + 1 + j]);
+            }
             // The spindle remains visible above the growing yarn cylinder.
             let base = vertices.len() as u32;
             for j in 0..sides {
@@ -138,7 +158,7 @@ impl Spools {
         let detailed = mesh_range(&profile, 24, 6, 13);
         // Keep the same silhouette and material regions with fewer bevels
         // when the GPU cannot sustain the detailed mesh.
-        let reduced = mesh_range(&reduced_profile, 10, 4, 9);
+        let reduced = mesh_range(&reduced_profile, 16, 4, 9);
         let mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Lathed spool"),
             contents: bytemuck::cast_slice(&vertices),

@@ -9,12 +9,36 @@ pub enum Action {
     Wind(usize, usize),
 }
 
+/// The stored preference is independent of the currently resolved UI language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    System,
+    Russian,
+    English,
+}
+impl Language {
+    pub fn russian(self, system: Option<&str>) -> bool {
+        match self {
+            Self::System => system.is_some_and(|tag| {
+                tag.split(['-', '_'])
+                    .next()
+                    .is_some_and(|lang| lang.eq_ignore_ascii_case("ru"))
+            }),
+            Self::Russian => true,
+            Self::English => false,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Progress {
     pub current: usize,
     pub unlocked: usize,
     pub russian: bool,
+    pub language: Language,
     pub tutorial_done: bool,
     /// Settled rack taps in the current campaign level.
     pub moves: Vec<usize>,
@@ -33,17 +57,26 @@ pub struct Progress {
     pub saved_actions: BTreeMap<usize, Vec<Action>>,
 }
 impl Progress {
-    pub fn level(&self, index: usize) -> Level {
+    pub fn level_revision(&self, index: usize) -> u8 {
         if self.legacy_levels.contains(&index) {
-            thread_core::legacy_builtin_level(index)
+            0
         } else if self.revision_one.contains(&index) {
-            thread_core::revision_one_level(index)
+            1
         } else if self.revision_two.contains(&index) {
-            thread_core::revision_two_level(index)
+            2
         } else if self.revision_three.contains(&index) {
-            thread_core::revision_three_level(index)
+            3
         } else {
-            thread_core::builtin_level(index)
+            4
+        }
+    }
+    pub fn level(&self, index: usize) -> Level {
+        match self.level_revision(index) {
+            0 => thread_core::legacy_builtin_level(index),
+            1 => thread_core::revision_one_level(index),
+            2 => thread_core::revision_two_level(index),
+            3 => thread_core::revision_three_level(index),
+            _ => thread_core::builtin_level(index),
         }
     }
     pub fn complete(&mut self) {
@@ -60,7 +93,8 @@ impl Default for Progress {
         Self {
             current: 0,
             unlocked: 1,
-            russian: true,
+            russian: false,
+            language: Language::System,
             tutorial_done: false,
             moves: Vec::new(),
             saved_moves: BTreeMap::new(),
@@ -160,9 +194,23 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
         .as_ref()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
         .is_some_and(|v| v.get("completed").is_none());
+    // Older versions stored only a bool; an explicit preference cannot be
+    // distinguished from their former default. Preserve it on upgrade.
+    let old_language = json
+        .as_ref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .filter(|v| v.get("language").is_none())
+        .and_then(|v| v.get("russian").and_then(serde_json::Value::as_bool));
     let mut progress: Progress = json
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    if let Some(russian) = old_language {
+        progress.language = if russian {
+            Language::Russian
+        } else {
+            Language::English
+        };
+    }
     if old_layout {
         if !progress.moves.is_empty() {
             progress.legacy_levels.insert(progress.current);
@@ -249,6 +297,28 @@ pub fn save(directory: &Option<PathBuf>, progress: &Progress) {
 mod tests {
     use super::*;
     #[test]
+    fn language_resolution_and_upgrade() {
+        assert_eq!(Progress::default().language, Language::System);
+        assert!(Language::System.russian(Some("ru-RU")));
+        assert!(Language::System.russian(Some("ru")));
+        assert!(!Language::System.russian(Some("cs-CZ")));
+        assert!(!Language::System.russian(None));
+        assert!(Language::Russian.russian(Some("en")));
+        assert!(!Language::English.russian(Some("ru")));
+        let dir = std::env::temp_dir().join(format!("threadbloom-lang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = Some(dir.clone());
+        std::fs::write(dir.join("progress.json"), r#"{"russian":true}"#).unwrap();
+        assert_eq!(load(&path).language, Language::Russian);
+        std::fs::write(dir.join("progress.json"), r#"{"russian":false}"#).unwrap();
+        assert_eq!(load(&path).language, Language::English);
+        let mut p = load(&path);
+        p.language = Language::System;
+        save(&path, &p);
+        assert_eq!(load(&path).language, Language::System);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn completion_unlocks_one_level_and_finishes_at_menu() {
         let mut p = Progress::default();
         for i in 0..LEVEL_COUNT {
@@ -301,6 +371,7 @@ mod tests {
                 current: 1,
                 unlocked: 2,
                 russian: false,
+                language: Language::English,
                 tutorial_done: true,
                 moves: vec![0, 1],
                 saved_moves: BTreeMap::new(),

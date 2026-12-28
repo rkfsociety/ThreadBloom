@@ -176,3 +176,31 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Batch every board into a textured quad and index the spool meshes to
   reduce vertex work observed during Android emulator animation.
 - [ ] Verify smoothness and visual quality on physical Android devices.
+
+## 16. Textile material, locale and rendering cost
+
+- [x] Apply display-only chroma enhancement without changing palette data or
+  washing out locked yarn; prefer an sRGB surface, use directional matte cotton
+  plies, a linen ground, thin warm frame, inset slots and a closed growing yarn
+  cylinder. Original shader artwork: hoop emblem, curved botanical sprig,
+  crescent/stars and stitched waves; no external artwork.
+- [x] Replace 8×8 picker previews with a single 48×48 atlas tile per picture;
+  regenerate old-layout thumbnails from the actual immutable saved level.
+- [x] Store System/Russian/English as a separate preference and resolve Android
+  configuration changes immediately; old boolean choices are retained because
+  their original default and explicit selection cannot be distinguished.
+- [x] Reuse unchanged column pixels; resolve obstacle openness once per state,
+  skip unchanged controls and hidden playing scenes, avoid temporary rack count
+  strings and completed-winding heap allocation; cap event-driven animation
+  redraws to the target frame interval without blocking taps.
+- [x] In an optimized host test of 512 committed stitches on the 128×128
+  Butterfly, incremental CPU texture updates took 3.388 ms total vs 206.185 ms
+  for forced full rebuilds of the same pixels (60.9×; this is not GPU FPS).
+  The test also compares pixels after undo and victory reconstruction.
+- [x] Add locale persistence/migration, thumbnail correspondence, chroma and
+  cache-equivalence tests; extend smoke capture for all three language modes.
+- [ ] Inspect all new Android portrait screenshots and winding frames from
+  the signed release run; record actual emulator frame pacing (mean, p95
+  bucket, worst, over-budget count) and memory separately from host timings.
+- [ ] Verify sustained 60 FPS, thermal behavior, visual quality and progress
+  upgrade on physical Android hardware. Do not mark accepted from CI alone.

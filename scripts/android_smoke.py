@@ -289,6 +289,31 @@ def continue_from_home():
     check("continued", False)
 
 
+def smoke_language():
+    """Exercise all three modes and verify a manual choice survives restart."""
+    tap(360, 1037)  # Settings
+    system = screen("settings-system")
+    tap(360, 677)   # Russian
+    russian = screen("settings-russian")
+    tap(360, 864)   # English
+    english = screen("settings-english")
+    if russian == english or system == english or system == russian:
+        raise RuntimeError("Language selection or selected-state styling did not change")
+    tap(360, 677)
+    adb("shell", "am", "force-stop", PACKAGE)
+    start()
+    tap(360, 1037)
+    persisted = screen("settings-russian-restarted")
+    # Ignore pixels outside the sheet; compare the selected state and labels.
+    if persisted[200*2880:1200*2880] != russian[200*2880:1200*2880]:
+        raise RuntimeError("Manual language did not survive process restart")
+    tap(360, 490)  # System
+    restored = screen("settings-system-restored")
+    if restored[200*2880:1200*2880] != system[200*2880:1200*2880]:
+        raise RuntimeError("System language did not restore")
+    tap(360, 1260)
+
+
 def tap_and_settle(x, y, timeout=30):
     """Wait for a changed frame to remain stable through the flight animation."""
     before = capture()[120*2880:1390*2880]
@@ -393,6 +418,7 @@ def main():
     else:
         install("ThreadBloom.apk")
     start()
+    smoke_language()
     continue_from_home()
     check("tutorial", False)
     board = capture()

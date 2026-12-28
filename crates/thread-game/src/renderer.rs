@@ -1,6 +1,7 @@
 //! Mobile GPU rendering, instanced embroidery and interface geometry.
 use crate::{
     board::Board,
+    color::art_rgb,
     font,
     play::{self, Animation, Phase},
     progress, spool,
@@ -64,15 +65,14 @@ pub(crate) struct Gpu {
     pub(crate) config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     font_bindings: wgpu::BindGroup,
+    preview_atlas: wgpu::Texture,
+    preview_revisions: [u8; LEVEL_COUNT],
     instances: wgpu::Buffer,
     capacity: usize,
     // Per-frame instance scratch buffers reused across frames to avoid
     // per-frame reallocation on mobile GPUs. Cleared and refilled each frame.
     frame_instances: Vec<Instance>,
     spool_scratch: Vec<Instance>,
-    marker_level: usize,
-    marker_removed: Vec<bool>,
-    marker_cache: Arc<Vec<Option<play::BottomMarker>>>,
     pub(crate) quality: play::Quality,
     spools: spool::Spools,
     board: Board,
@@ -80,34 +80,27 @@ pub(crate) struct Gpu {
 }
 impl Gpu {
     fn backdrop(instances: &mut Vec<Instance>, theme: &str, aspect: f32) {
+        // Original corner illustrations, not a repeating wallpaper. The warm
+        // textile ground is neutral so neighboring yarn colors remain distinct.
         let (base, accent, motif) = match theme {
-            "lavender" => ([0.79, 0.76, 0.92, 1.], [0.48, 0.42, 0.71, 0.34], 13.),
-            "lagoon" => ([0.70, 0.88, 0.91, 1.], [0.32, 0.63, 0.71, 0.36], 14.),
-            "dawn" => ([0.94, 0.80, 0.82, 1.], [0.78, 0.38, 0.49, 0.38], 12.),
-            _ => ([0.78, 0.90, 0.77, 1.], [0.46, 0.64, 0.39, 0.38], 15.),
+            "lavender" => ([0.94, 0.92, 0.97, 1.], [0.24, 0.18, 0.46, 0.62], 17.),
+            "lagoon" => ([0.91, 0.96, 0.95, 1.], [0.13, 0.45, 0.49, 0.62], 14.),
+            "dawn" => ([0.97, 0.93, 0.90, 1.], [0.50, 0.20, 0.24, 0.65], 12.),
+            _ => ([0.94, 0.96, 0.90, 1.], [0.27, 0.43, 0.20, 0.62], 15.),
         };
         instances.push(Instance {
             position: [0., 0.],
             color: base,
             shape: [9., 1., 1., 0.],
         });
-        // Keep motifs in the margins and use screen-space dimensions on every device.
-        for i in 0..14 {
-            let side = if i % 2 == 0 { -1. } else { 1. };
-            let y = -0.94 + i as f32 * 0.145;
-            let r = 0.030 + (i % 3) as f32 * 0.008;
+        // Just two composed corner ornaments, clear of the board and controls.
+        for (x, y, orientation) in [(-0.88, 0.93, -1.), (0.88, -0.965, 1.)] {
+            let r = 0.085;
             instances.push(Instance {
-                position: [side * (0.95 - (i % 3) as f32 * 0.015), y],
+                position: [x, y],
                 color: accent,
-                shape: [motif, r / aspect, r, 0.],
+                shape: [motif, r / aspect, r, orientation],
             });
-            if motif == 12. {
-                instances.push(Instance {
-                    position: [side * (0.95 - r * 0.85 / aspect), y + r * 0.7],
-                    color: [0.44, 0.62, 0.46, 0.36],
-                    shape: [13., r * 0.56 / aspect, r * 0.56, 0.],
-                });
-            }
         }
     }
 
@@ -128,6 +121,7 @@ impl Gpu {
             })
             .await
             .expect("GPU adapter");
+        eprintln!("ThreadBloom GPU adapter: {:?}", adapter.get_info());
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
@@ -156,9 +150,17 @@ impl Gpu {
                 wake_signal.wake();
             }
         });
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, width, height)
             .expect("surface configuration");
+        if let Some(format) = surface
+            .get_capabilities(&adapter)
+            .formats
+            .into_iter()
+            .find(|f| f.is_srgb())
+        {
+            config.format = format;
+        }
         surface.configure(&device, &config);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Embroidery"),
@@ -213,6 +215,45 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let preview_atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Campaign thumbnail atlas"),
+            size: wgpu::Extent3d {
+                width: 192,
+                height: 144,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut pixels = vec![0u8; 192 * 144 * 4];
+        for (i, preview) in previews().iter().enumerate() {
+            for (j, &c) in preview.colors.iter().enumerate() {
+                let x = i % 4 * 48 + j % 48;
+                let y = i / 4 * 48 + j / 48;
+                let offset = (y * 192 + x) * 4;
+                for (k, channel) in art_rgb(c).iter().enumerate() {
+                    pixels[offset + k] = (channel * 255.).round() as u8;
+                }
+            }
+        }
+        queue.write_texture(
+            preview_atlas.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(192 * 4),
+                rows_per_image: Some(144),
+            },
+            wgpu::Extent3d {
+                width: 192,
+                height: 144,
+                depth_or_array_layers: 1,
+            },
+        );
         let font_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("UI font"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -226,6 +267,12 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &preview_atlas.create_view(&Default::default()),
+                    ),
                 },
             ],
         });
@@ -245,13 +292,12 @@ impl Gpu {
             config,
             pipeline,
             font_bindings,
+            preview_atlas,
+            preview_revisions: [4; LEVEL_COUNT],
             instances,
             capacity,
             frame_instances: Vec::with_capacity(capacity),
             spool_scratch: Vec::with_capacity(128),
-            marker_level: 0,
-            marker_removed: Vec::new(),
-            marker_cache: Arc::new(Vec::new()),
             quality: play::Quality::default(),
             spools,
             board,
@@ -353,9 +399,9 @@ impl Gpu {
         aspect: f32,
     ) {
         let color = if primary {
-            [0.78, 0.63, 0.66, 1.]
+            [0.69, 0.43, 0.47, 1.]
         } else {
-            [0.93, 0.85, 0.82, 1.]
+            [0.98, 0.95, 0.91, 1.]
         };
         instances.push(Instance {
             position: [center[0], center[1] - 0.012],
@@ -374,6 +420,52 @@ impl Gpu {
             0.050_f32.min(aspect * 0.16),
             aspect,
         );
+    }
+
+    // Existing saved campaigns may use older immutable pictures. Replace
+    // just those tiles, once per revision, instead of displaying the new art.
+    fn update_preview_revisions(&mut self, progress: &progress::Progress) {
+        for i in 0..LEVEL_COUNT {
+            let revision = progress.level_revision(i);
+            if revision == self.preview_revisions[i] {
+                continue;
+            }
+            self.preview_revisions[i] = revision;
+            let generated;
+            let colors = if revision == 4 {
+                &previews()[i].colors
+            } else {
+                generated = crate::preview::colors(&progress.level(i));
+                &generated
+            };
+            let mut pixels = Vec::with_capacity(48 * 48 * 4);
+            for &c in colors {
+                pixels.extend(art_rgb(c).map(|v| (v * 255.).round() as u8));
+            }
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.preview_atlas,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: (i % 4 * 48) as u32,
+                        y: (i / 4 * 48) as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(48 * 4),
+                    rows_per_image: Some(48),
+                },
+                wgpu::Extent3d {
+                    width: 48,
+                    height: 48,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
     }
 
     pub(crate) fn render(&mut self, scene: Scene<'_>) {
@@ -395,235 +487,230 @@ impl Gpu {
         let mut instances = std::mem::take(&mut self.frame_instances);
         instances.clear();
         let (center, size) = self.layout();
-        Self::backdrop(
-            &mut instances,
-            &level.theme,
-            self.config.width as f32 / self.config.height as f32,
-        );
-        // A thin fabric edge and diffuse shadow, not a heavy wooden frame.
-        instances.push(Instance {
-            position: [center[0], center[1] - 0.012],
-            color: [0.55, 0.48, 0.44, 0.12],
-            shape: [6., size[0] * 1.025, size[1] * 1.025, 0.],
-        });
-        instances.push(Instance {
-            position: center,
-            color: [0.89, 0.86, 0.82, 1.],
-            shape: [0., size[0], size[1], 0.],
-        });
         let aspect = self.config.width as f32 / self.config.height as f32;
-        // A column is ordered top to bottom. Only the column whose lowest
-        // pixel was consumed interpolates from its old height.
-        let level_key = level.stitches.as_ptr() as usize;
-        if self.marker_level != level_key || self.marker_removed != state.removed {
-            self.marker_level = level_key;
-            self.marker_removed.clone_from(&state.removed);
-            self.marker_cache = Arc::new(if level.side() > 64 {
-                let mut markers = vec![None; level.stitches.len()];
-                for col in &state.stacks {
-                    if let Some(&i) = col.last() {
-                        if !state.exposed(level, i) {
-                            markers[i] = Some(play::BottomMarker::Blocked);
-                        }
-                    }
-                }
-                markers
-            } else {
-                play::bottom_markers(level, state)
+        let lost = animations.iter().all(Option::is_none) && state.lost(level);
+        let mut board_index = None;
+        self.spool_scratch.clear();
+        if screen == play::Screen::Playing {
+            Self::backdrop(
+                &mut instances,
+                &level.theme,
+                self.config.width as f32 / self.config.height as f32,
+            );
+            // A thin fabric edge and diffuse shadow, not a heavy wooden frame.
+            instances.push(Instance {
+                position: [center[0], center[1] - 0.012],
+                color: [0.55, 0.48, 0.44, 0.12],
+                shape: [6., size[0] * 1.025, size[1] * 1.025, 0.],
             });
-        }
-        let bottom_markers = Arc::clone(&self.marker_cache);
-        // All picture sizes use one textured quad. The control row preserves
-        // per-column gravity and winding without thousands of GPU instances.
-        let board_index = Some(instances.len() as u32);
-        instances.push(Instance {
-            position: center,
-            color: [1.; 4],
-            shape: [0., size[0], size[1], level.side() as f32],
-        });
-        self.board.update(
-            &self.queue,
-            crate::board::BoardScene {
-                level,
-                state,
-                markers: &bottom_markers,
-                falls,
-                animations,
-                original: completion.is_some() && state.won(),
-            },
-        );
-        if transition > 0. {
             instances.push(Instance {
                 position: center,
-                color: [0.96, 0.945, 0.925, (transition / 0.65).clamp(0., 1.) * 0.72],
-                shape: [5., size[0], size[1], 0.],
+                color: [0.59, 0.43, 0.30, 1.],
+                shape: [19., size[0] * 1.018, size[1] * 1.018, 0.],
             });
-        }
-        let lost = animations.iter().all(Option::is_none) && state.lost(level);
-        let modal = screen != play::Screen::Playing || completion.is_some() || lost;
-        self.spool_scratch.clear();
-        let [dx, dy] = play::cell(level);
-        let scale = play::spool_scale(level, aspect);
-        for i in 0..level.rack.len() {
-            let queued = level.rack_count(i) > 1;
-            if queued && state.extracted[i] >= level.rack_count(i) {
-                continue;
-            }
-            let position = play::rack(level, i);
-            let unlocked = state.unlocked(level, i);
             instances.push(Instance {
-                position,
-                color: if let Some(f) = feedback.filter(|f| f.cell == i) {
-                    match f.reason {
-                        play::Rejection::Locked => [0.95, 0.82, 0.82, 1.],
-                        play::Rejection::Full => [0.97, 0.73, 0.72, 1.],
-                    }
-                } else if unlocked {
-                    [0.89, 0.85, 0.82, 1.]
-                } else {
-                    [0.935, 0.915, 0.89, 1.]
-                },
-                shape: [6., dx * 0.465, dy * 0.45, 0.],
+                position: center,
+                color: [0.93, 0.87, 0.78, 1.],
+                shape: [0., size[0], size[1], 0.],
             });
-            if queued {
+            // All picture sizes use one textured quad. The control row preserves
+            // per-column gravity and winding without thousands of GPU instances.
+            board_index = Some(instances.len() as u32);
+            instances.push(Instance {
+                position: center,
+                color: [1.; 4],
+                shape: [0., size[0], size[1], level.side() as f32],
+            });
+            self.board.update(
+                &self.queue,
+                crate::board::BoardScene {
+                    level,
+                    state,
+                    falls,
+                    animations,
+                    original: completion.is_some() && state.won(),
+                },
+            );
+            if transition > 0. {
                 instances.push(Instance {
-                    position: [position[0], position[1] - dy * 0.20],
-                    color: [0.80, 0.74, 0.70, 1.],
-                    shape: [10., scale * 1.02 / aspect, scale * 0.43, 0.],
+                    position: center,
+                    color: [0.96, 0.945, 0.925, (transition / 0.65).clamp(0., 1.) * 0.15],
+                    shape: [5., size[0], size[1], 0.],
                 });
             }
-            let Some(id) = level.rack_color(i, state.extracted[i]) else {
-                continue;
-            };
-            let remaining = (level.rack_count(i) - state.extracted[i]).to_string();
-            if level.rack_count(i) > 1 {
-                let height = (dy * 0.040).min(dx * aspect * 0.045);
-                self.label(
-                    &mut instances,
-                    &remaining,
-                    [position[0] + dx * 0.30, position[1] + dy * 0.28],
-                    height,
-                    aspect,
-                );
-            }
-            instances.push(Instance {
-                position: [
-                    position[0] + scale * 0.08 / aspect,
-                    position[1] - scale * 0.72,
-                ],
-                color: [0.45, 0.35, 0.30, 0.22],
-                shape: [2., scale * 1.12 / aspect, scale * 0.55, 0.],
-            });
-            let mut color = rgb(level.palette[id as usize]);
-            if !unlocked {
-                for channel in &mut color[..3] {
-                    *channel = *channel * 0.82 + 0.08;
+            let modal = completion.is_some() || lost;
+            let [dx, dy] = play::cell(level);
+            let scale = play::spool_scale(level, aspect);
+            for i in 0..level.rack.len() {
+                let queued = level.rack_count(i) > 1;
+                if queued && state.extracted[i] >= level.rack_count(i) {
+                    continue;
                 }
-            }
-            self.spool_scratch.push(Instance {
-                position,
-                color,
-                shape: play::spool_shape(id, scale, aspect, 0.55),
-            });
-        }
-        for (i, spool) in state.slots.iter().enumerate() {
-            let mut position = play::slot(level, i);
-            instances.push(Instance {
-                position,
-                color: [0.88, 0.835, 0.80, 1.],
-                shape: [7., scale * 1.05 / aspect, scale * 1.02, 0.],
-            });
-            instances.push(Instance {
-                position,
-                color: [0.965, 0.945, 0.92, 1.],
-                shape: [7., scale * 0.98 / aspect, scale * 0.95, 0.],
-            });
-            let Some(spool) = spool else { continue };
-            let mut fill = spool.used as f32;
-            let mut turn = spool.used as f32 * 0.5;
-            let h = scale;
-            if let Some(a) = animations.get(i).and_then(Option::as_ref) {
-                match a.phase {
-                    Phase::Flight(from) => {
-                        let start = play::rack(level, from);
-                        // Ease into the arc and settle gently into the slot.
-                        let t = a.t * a.t * a.t * (10. + a.t * (6. * a.t - 15.));
-                        for j in 0..2 {
-                            position[j] = start[j] + (position[j] - start[j]) * t
+                let position = play::rack(level, i);
+                let unlocked = state.unlocked(level, i);
+                instances.push(Instance {
+                    position,
+                    color: if let Some(f) = feedback.filter(|f| f.cell == i) {
+                        match f.reason {
+                            play::Rejection::Locked => [0.95, 0.82, 0.82, 1.],
+                            play::Rejection::Full => [0.97, 0.73, 0.72, 1.],
                         }
-                        position[1] += 0.18 * t * (1. - t);
-                        turn += (std::f32::consts::PI * t).sin() * 0.20;
-                    }
-                    Phase::Wind(..) => {
-                        fill += a.t;
-                        turn += a.t * 0.5;
-                    }
-                    Phase::Waiting => {}
+                    } else if unlocked {
+                        [0.85, 0.79, 0.73, 1.]
+                    } else {
+                        [0.94, 0.91, 0.86, 1.]
+                    },
+                    shape: [6., dx * 0.465, dy * 0.45, 0.],
+                });
+                if queued {
+                    instances.push(Instance {
+                        position: [position[0], position[1] - dy * 0.20],
+                        color: [0.80, 0.74, 0.70, 1.],
+                        shape: [10., scale * 1.02 / aspect, scale * 0.43, 0.],
+                    });
                 }
-            }
-            let color = rgb(level.palette[spool.color as usize]);
-            let mut shape = play::spool_shape(
-                spool.color,
-                h,
-                aspect,
-                0.55 + 0.45 * fill / spool.capacity as f32,
-            );
-            shape[0] += turn;
-            self.spool_scratch.push(Instance {
-                position,
-                color,
-                shape,
-            });
-        }
-        for r in retired {
-            let t = r.t * r.t * (3. - 2. * r.t);
-            let mut position = play::slot(level, r.slot);
-            position[1] += 0.14 * t;
-            let mut color = rgb(level.palette[r.spool.color as usize]);
-            color[3] = 1. - t;
-            self.spool_scratch.push(Instance {
-                position,
-                color,
-                shape: play::spool_shape(r.spool.color, scale, aspect, 1.),
-            });
-        }
-        if modal {
-            self.spool_scratch.clear()
-        }
-        for animation in animations.iter().flatten() {
-            if let Animation {
-                phase: Phase::Wind(i, thread),
-                t,
-                ..
-            } = animation
-            {
-                let color = level.palette[level.stitches[*i].color as usize];
-                let count = thread.particles.len() - 1;
-                let curve = |particle: &thread_core::Particle, index: usize| {
-                    let u = index as f32 / count as f32;
-                    let bow = (std::f32::consts::PI * u).sin();
-                    [
-                        particle.position[0] / aspect,
-                        particle.position[1] - 0.023 * bow,
-                    ]
+                let Some(id) = level.rack_color(i, state.extracted[i]) else {
+                    continue;
                 };
-                for (index, pair) in thread.particles.windows(2).enumerate() {
-                    let a = curve(&pair[0], index);
-                    let b = curve(&pair[1], index + 1);
-                    let dx = (b[0] - a[0]) * aspect;
-                    let dy = b[1] - a[1];
-                    let len = (dx * dx + dy * dy).sqrt();
-                    let angle = dy.atan2(dx);
-                    if len > 0.0001 {
-                        instances.push(Instance {
-                            position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
-                            color: {
-                                let mut c = rgb(color);
-                                c[3] = (t / 0.14).min((1. - t) / 0.12).clamp(0., 1.);
-                                c
-                            },
-                            shape: [4., len * 0.5 + 0.0015, aspect, angle],
-                        });
+                if queued {
+                    let remaining = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+                        [level.rack_count(i) - state.extracted[i]];
+                    let height = (dy * 0.040).min(dx * aspect * 0.045);
+                    self.label(
+                        &mut instances,
+                        remaining,
+                        [position[0] + dx * 0.30, position[1] + dy * 0.28],
+                        height,
+                        aspect,
+                    );
+                }
+                instances.push(Instance {
+                    position: [
+                        position[0] + scale * 0.08 / aspect,
+                        position[1] - scale * 0.72,
+                    ],
+                    color: [0.45, 0.35, 0.30, 0.22],
+                    shape: [2., scale * 1.12 / aspect, scale * 0.55, 0.],
+                });
+                let mut color = art_rgb(level.palette[id as usize]);
+                if !unlocked {
+                    for channel in &mut color[..3] {
+                        *channel *= 0.87;
+                    }
+                }
+                self.spool_scratch.push(Instance {
+                    position,
+                    color,
+                    shape: play::spool_shape(id, scale, aspect, 0.55),
+                });
+            }
+            for (i, spool) in state.slots.iter().enumerate() {
+                let mut position = play::slot(level, i);
+                instances.push(Instance {
+                    position,
+                    color: [0.73, 0.61, 0.51, 1.],
+                    shape: [7., scale * 1.10 / aspect, scale * 1.05, 0.],
+                });
+                instances.push(Instance {
+                    position,
+                    color: [0.90, 0.83, 0.74, 1.],
+                    shape: [7., scale * 0.98 / aspect, scale * 0.93, 0.],
+                });
+                let Some(spool) = spool else { continue };
+                let mut fill = spool.used as f32;
+                let mut turn = spool.used as f32 * 0.5;
+                let h = scale;
+                if let Some(a) = animations.get(i).and_then(Option::as_ref) {
+                    match a.phase {
+                        Phase::Flight(from) => {
+                            let start = play::rack(level, from);
+                            // Ease into the arc and settle gently into the slot.
+                            let t = a.t * a.t * a.t * (10. + a.t * (6. * a.t - 15.));
+                            for j in 0..2 {
+                                position[j] = start[j] + (position[j] - start[j]) * t
+                            }
+                            position[1] += 0.18 * t * (1. - t);
+                            turn += (std::f32::consts::PI * t).sin() * 0.20;
+                        }
+                        Phase::Wind(..) => {
+                            fill += a.t;
+                            turn += a.t * 0.5;
+                        }
+                        Phase::Waiting => {}
+                    }
+                }
+                instances.push(Instance {
+                    position: [
+                        position[0] + scale * 0.10 / aspect,
+                        position[1] - scale * 0.68,
+                    ],
+                    color: [0.28, 0.18, 0.12, 0.23],
+                    shape: [2., scale / aspect, scale * 0.43, 0.],
+                });
+                let color = art_rgb(level.palette[spool.color as usize]);
+                let mut shape = play::spool_shape(
+                    spool.color,
+                    h,
+                    aspect,
+                    0.55 + 0.45 * fill / spool.capacity as f32,
+                );
+                shape[0] += turn;
+                self.spool_scratch.push(Instance {
+                    position,
+                    color,
+                    shape,
+                });
+            }
+            for r in retired {
+                let t = r.t * r.t * (3. - 2. * r.t);
+                let mut position = play::slot(level, r.slot);
+                position[1] += 0.14 * t;
+                let mut color = art_rgb(level.palette[r.spool.color as usize]);
+                color[3] = 1. - t;
+                self.spool_scratch.push(Instance {
+                    position,
+                    color,
+                    shape: play::spool_shape(r.spool.color, scale, aspect, 1.),
+                });
+            }
+            if modal {
+                self.spool_scratch.clear()
+            }
+            for animation in animations.iter().flatten() {
+                if let Animation {
+                    phase: Phase::Wind(i, thread),
+                    t,
+                    ..
+                } = animation
+                {
+                    let color = level.palette[level.stitches[*i].color as usize];
+                    let count = thread.particles.len() - 1;
+                    let curve = |particle: &thread_core::Particle, index: usize| {
+                        let u = index as f32 / count as f32;
+                        let bow = (std::f32::consts::PI * u).sin();
+                        [
+                            particle.position[0] / aspect,
+                            particle.position[1] - 0.023 * bow,
+                        ]
+                    };
+                    for (index, pair) in thread.particles.windows(2).enumerate() {
+                        let a = curve(&pair[0], index);
+                        let b = curve(&pair[1], index + 1);
+                        let dx = (b[0] - a[0]) * aspect;
+                        let dy = b[1] - a[1];
+                        let len = (dx * dx + dy * dy).sqrt();
+                        let angle = dy.atan2(dx);
+                        if len > 0.0001 {
+                            instances.push(Instance {
+                                position: [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.],
+                                color: {
+                                    let mut c = art_rgb(color);
+                                    c[3] = (t / 0.14).min((1. - t) / 0.12).clamp(0., 1.);
+                                    c
+                                },
+                                shape: [4., len * 0.5 + 0.0015, aspect, angle],
+                            });
+                        }
                     }
                 }
             }
@@ -636,8 +723,8 @@ impl Gpu {
                     // A woven flower emblem anchors the title screen.
                     instances.push(Instance {
                         position: [0., 0.61],
-                        color: [0.75, 0.43, 0.52, 1.],
-                        shape: [16., 0.21 / aspect, 0.21, 0.],
+                        color: [0.62, 0.21, 0.30, 1.],
+                        shape: [16., 0.22 / aspect, 0.22, 0.],
                     });
                     self.label(
                         &mut instances,
@@ -676,8 +763,12 @@ impl Gpu {
             }
             for &(y, action) in play::menu_buttons(screen) {
                 let primary = action == MenuAction::Continue
-                    || (action == MenuAction::Russian && russian)
-                    || (action == MenuAction::English && !russian);
+                    || matches!(
+                        (action, progress.language),
+                        (MenuAction::System, progress::Language::System)
+                            | (MenuAction::Russian, progress::Language::Russian)
+                            | (MenuAction::English, progress::Language::English)
+                    );
                 self.panel_button(
                     &mut instances,
                     [0., y],
@@ -687,6 +778,7 @@ impl Gpu {
                 );
             }
             if screen == Screen::Levels {
+                self.update_preview_revisions(progress);
                 for i in menu_page * play::MENU_PAGE_SIZE
                     ..((menu_page + 1) * play::MENU_PAGE_SIZE).min(LEVEL_COUNT)
                 {
@@ -695,29 +787,18 @@ impl Gpu {
                     instances.push(Instance {
                         position: [x, y],
                         color: if unlocked {
-                            [0.93, 0.84, 0.82, 1.]
+                            [0.80, 0.59, 0.52, 1.]
                         } else {
-                            [0.91, 0.86, 0.85, 1.]
+                            [0.89, 0.86, 0.81, 1.]
                         },
                         shape: [6., 0.43, 0.15, 0.],
                     });
-                    let r = 0.085_f32.min(0.22 * aspect);
-                    for (j, &c) in previews()[i].colors.iter().enumerate() {
-                        let mut color = rgb(c);
-                        if !unlocked {
-                            for ch in &mut color[..3] {
-                                *ch = *ch * 0.55 + 0.22;
-                            }
-                        }
-                        instances.push(Instance {
-                            position: [
-                                x + ((j % 8) as f32 - 3.5) * r / (4. * aspect),
-                                y + 0.035 - ((j / 8) as f32 - 3.5) * r / 4.,
-                            ],
-                            color,
-                            shape: [1., r / (8. * aspect), r / 8., 0.],
-                        });
-                    }
+                    let r = 0.108_f32.min(0.30 * aspect);
+                    instances.push(Instance {
+                        position: [x, y + 0.035],
+                        color: [1., 1., 1., 1.],
+                        shape: [18., r / aspect, r, i as f32],
+                    });
                     let names = if russian {
                         [
                             "Цветок",
@@ -752,7 +833,7 @@ impl Gpu {
                     self.label(
                         &mut instances,
                         names[i],
-                        [x, y - 0.095],
+                        [x, y - 0.105],
                         0.027_f32.min(aspect * 0.07),
                         aspect,
                     );
@@ -971,15 +1052,6 @@ fn previews() -> &'static [Preview] {
     })
 }
 
-// Original 5x7 interface glyphs.
-pub(crate) fn rgb(c: u32) -> [f32; 4] {
-    let channel = |value: u32| {
-        let v = (value & 255) as f32 / 255.;
-        v * v
-    };
-    [channel(c >> 16), channel(c >> 8), channel(c), 1.]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,13 +1063,5 @@ mod tests {
     fn instance_stride_matches_wgpu_layout() {
         assert_eq!(std::mem::size_of::<Instance>(), 40);
         assert_eq!(std::mem::align_of::<Instance>(), 4);
-    }
-
-    #[test]
-    fn rgb_applies_gamma_and_opaque_alpha() {
-        assert_eq!(rgb(0x00_00_00), [0., 0., 0., 1.]);
-        assert_eq!(rgb(0xFF_FF_FF), [1., 1., 1., 1.]);
-        let v = 128. / 255.;
-        assert_eq!(rgb(0x80_80_80), [v * v, v * v, v * v, 1.]);
     }
 }

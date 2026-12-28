@@ -18,6 +18,7 @@ struct Game {
     taps: TapTracker,
     animation: Animations,
     russian: bool,
+    system_language: Option<String>,
     progress: progress::Progress,
     directory: Option<PathBuf>,
     screen: play::Screen,
@@ -29,7 +30,7 @@ struct Game {
     save_elapsed: f32,
 }
 impl Game {
-    fn new(directory: Option<PathBuf>) -> Self {
+    fn new(directory: Option<PathBuf>, system_language: Option<String>) -> Self {
         let mut progress = progress::load(&directory);
         let mut level = progress.level(progress.current);
         let mut custom = false;
@@ -49,6 +50,11 @@ impl Game {
         } else {
             progress::restore(&level, &mut progress)
         };
+        progress.russian = progress.language.russian(system_language.as_deref());
+        eprintln!(
+            "ThreadBloom locale: {:?}, system={:?}, russian={}",
+            progress.language, system_language, progress.russian
+        );
         let mut animation = Animations::default();
         animation.resume(&state);
         Self {
@@ -59,6 +65,7 @@ impl Game {
             taps: TapTracker::default(),
             animation,
             russian: progress.russian,
+            system_language,
             progress,
             directory,
             screen: play::Screen::Home,
@@ -80,6 +87,19 @@ impl Game {
             self.custom = true;
             self.reset();
         }
+    }
+    fn refresh_language(&mut self, system_language: Option<String>) {
+        self.system_language = system_language;
+        self.russian = self
+            .progress
+            .language
+            .russian(self.system_language.as_deref());
+        self.progress.russian = self.russian;
+        eprintln!(
+            "ThreadBloom locale: {:?}, system={:?}, russian={}",
+            self.progress.language, self.system_language, self.russian
+        );
+        self.redraw();
     }
     fn persist(&self) {
         progress::save(&self.directory, &self.progress);
@@ -221,9 +241,13 @@ impl Game {
                         self.undo();
                     }
                     MenuAction::Reset => self.reset(),
-                    MenuAction::Russian | MenuAction::English => {
-                        self.russian = action == MenuAction::Russian;
-                        self.progress.russian = self.russian;
+                    MenuAction::System | MenuAction::Russian | MenuAction::English => {
+                        self.progress.language = match action {
+                            MenuAction::System => progress::Language::System,
+                            MenuAction::Russian => progress::Language::Russian,
+                            _ => progress::Language::English,
+                        };
+                        self.refresh_language(self.system_language.clone());
                         self.persist();
                     }
                 }
@@ -372,11 +396,12 @@ impl App {
         let was_animating = self.game.is_animating();
         self.game.tick(dt);
         if was_animating && !self.game.is_animating() {
-            if let Some((frames, mean, worst)) = self.pacing.finish() {
+            if let Some((frames, mean, worst, p95_bucket, late)) = self.pacing.finish() {
                 eprintln!(
-                    "ThreadBloom animation pacing: {frames} frames, mean {:.2} ms, worst {:.2} ms",
+                    "ThreadBloom animation pacing: {frames} frames, mean {:.2} ms, worst {:.2} ms, p95 bucket {} ms, over 16.67 ms: {late}/{frames}",
                     mean * 1000.,
-                    worst * 1000.
+                    worst * 1000.,
+                    if p95_bucket == 62 { "62+".to_owned() } else { format!("{p95_bucket}–{}",p95_bucket+2) }
                 );
             }
         }
@@ -487,7 +512,10 @@ pub fn run(android_app: android_activity::AndroidApp) {
     use android_activity::{MainEvent, PollEvent};
     use std::time::Duration;
     let mut app = App {
-        game: Game::new(android_app.internal_data_path()),
+        game: Game::new(
+            android_app.internal_data_path(),
+            android_app.config().language(),
+        ),
         last_frame: None,
         celebration: None,
         pacing: play::FramePacing::default(),
@@ -495,6 +523,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
     let mut active = false;
     let mut destroyed = false;
     let wake = android_app.create_waker();
+    let frame_interval = Duration::from_secs_f64(1. / 60.);
     while !destroyed {
         let dirty = app
             .game
@@ -506,9 +535,8 @@ pub fn run(android_app: android_activity::AndroidApp) {
         let timeout = if active && dirty {
             Some(Duration::ZERO)
         } else if active && animating {
-            let interval = Duration::from_secs_f64(1. / 60.);
             Some(app.last_frame.map_or(Duration::ZERO, |last| {
-                interval.saturating_sub(last.elapsed())
+                frame_interval.saturating_sub(last.elapsed())
             }))
         } else {
             None
@@ -551,6 +579,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
             }
             PollEvent::Main(MainEvent::Resume { .. }) => {
                 active = true;
+                app.game.refresh_language(android_app.config().language());
                 app.game.receive_import();
                 app.game.redraw();
             }
@@ -559,6 +588,9 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 active = false;
                 app.game.taps.clear();
                 app.last_frame = None;
+            }
+            PollEvent::Main(MainEvent::ConfigChanged { .. }) => {
+                app.game.refresh_language(android_app.config().language());
             }
             PollEvent::Main(MainEvent::GainedFocus) => app.game.receive_import(),
             PollEvent::Main(MainEvent::InputAvailable) => {
@@ -579,9 +611,10 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 .gpu
                 .as_ref()
                 .is_some_and(|g| g.dirty.load(Ordering::Acquire))
-                || app.game.is_animating()
-                || app.celebration.is_some()
-                || app.game.transient())
+                || ((app.game.is_animating() || app.celebration.is_some() || app.game.transient())
+                    && app
+                        .last_frame
+                        .is_none_or(|last| last.elapsed() >= frame_interval)))
         {
             app.frame();
         }
@@ -605,6 +638,7 @@ mod tests {
             taps: TapTracker::default(),
             animation: Animations::default(),
             russian: false,
+            system_language: None,
             progress: progress::load(&None),
             directory: None,
             screen: play::Screen::Home,

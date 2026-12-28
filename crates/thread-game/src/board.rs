@@ -1,14 +1,15 @@
 //! Texture-backed rendering for dense boards. One texel represents one thread.
-use crate::play::{Animation, BottomMarker, Phase};
+use crate::{
+    board_cache::{BoardPixels, SIDE},
+    play::{Animation, Phase},
+};
 use thread_core::{Level, State};
 
-const SIDE: u32 = 128;
 const CONTROL_ROW: u32 = SIDE;
 
 pub struct BoardScene<'a> {
     pub level: &'a Level,
     pub state: &'a State,
-    pub markers: &'a [Option<BottomMarker>],
     pub falls: &'a [f32],
     pub animations: &'a [Option<Animation>],
     pub original: bool,
@@ -18,10 +19,8 @@ pub struct Board {
     pub pipeline: wgpu::RenderPipeline,
     pub bindings: wgpu::BindGroup,
     texture: wgpu::Texture,
-    pixels: Vec<u8>,
-    removed: Vec<bool>,
-    level_key: usize,
-    original: bool,
+    cache: BoardPixels,
+    controls: Option<[u8; (SIDE * 4) as usize]>,
 }
 
 impl Board {
@@ -93,10 +92,8 @@ impl Board {
             pipeline,
             bindings,
             texture,
-            pixels: vec![0; (SIDE * SIDE * 4) as usize],
-            removed: Vec::new(),
-            level_key: 0,
-            original: false,
+            cache: BoardPixels::default(),
+            controls: None,
         }
     }
 
@@ -104,46 +101,12 @@ impl Board {
         let BoardScene {
             level,
             state,
-            markers,
             falls,
             animations,
             original,
         } = scene;
         let side = level.side();
-        let key = level.stitches.as_ptr() as usize;
-        if self.level_key != key || self.removed != state.removed || self.original != original {
-            self.level_key = key;
-            self.original = original;
-            self.removed.clone_from(&state.removed);
-            self.pixels.fill(0);
-            let mut put = |x: usize, y: usize, i: usize, locked: bool| {
-                let c = crate::renderer::rgb(level.palette[level.stitches[i].color as usize]);
-                let offset = (y * SIDE as usize + x) * 4;
-                let shade = if locked { 0.80 } else { 1. };
-                for (k, channel) in c.iter().take(3).enumerate() {
-                    self.pixels[offset + k] =
-                        ((channel * shade + if locked { 0.12 } else { 0. }) * 255.).round() as u8;
-                }
-                self.pixels[offset + 3] = 255;
-            };
-            if original {
-                for (i, s) in level.stitches.iter().enumerate() {
-                    let x = ((s.position[0] * side as f32) as usize).min(side - 1);
-                    let y = ((s.position[1] * side as f32) as usize).min(side - 1);
-                    put(x, y, i, false);
-                }
-            } else {
-                for (x, col) in state.stacks.iter().enumerate() {
-                    for (height, &i) in col.iter().rev().enumerate() {
-                        let locked = markers[i] == Some(BottomMarker::Blocked)
-                            || level.obstacles.iter().any(|o| {
-                                !state.obstacle_open(level, o)
-                                    && o.covers(level.stitches[i].position)
-                            });
-                        put(x, side - 1 - height, i, locked);
-                    }
-                }
-            }
+        if self.cache.update(level, state, original) {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.texture,
@@ -151,7 +114,7 @@ impl Board {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &self.pixels,
+                &self.cache.pixels,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(SIDE * 4),
@@ -181,6 +144,10 @@ impl Board {
                 }
             }
         }
+        if self.controls == Some(controls) {
+            return;
+        }
+        self.controls = Some(controls);
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,

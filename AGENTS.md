@@ -30,3 +30,18 @@
   atlas. Keep its SIL Open Font License with the Android package.
 - Inspect actual Android home, gameplay, level picker and winding frames from
   the smoke artifact. Record device and emulator evidence separately.
+
+## Material, locale and frame pacing
+
+- Treat palettes as game data. Apply presentation-only chroma/lighting, never
+  blanch locked yarn, and keep the wooden rim, cotton wraps and spool scale
+  identical between rack, flight, active slot and retirement.
+- Use original procedural textile/hoop/sprig/wave/moon motifs; do not copy
+  commercial game assets. The thumbnail atlas must come from the corresponding
+  current or immutable saved level; regenerate with scripts/prepare_previews.py.
+- Resolve System language from Android configuration (RU, otherwise EN).
+  Persist the explicit System/Russian/English preference independently of the
+  resolved UI language; preserve the old boolean on migration.
+- Keep the CPU board cache equivalent to a full rebuild after winds, undo,
+  reset, dependency opening and victory; benchmark CPU and Android wall-clock
+  frame pacing separately. Never turn emulator data into physical-device FPS.

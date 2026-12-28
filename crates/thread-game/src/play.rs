@@ -60,6 +60,7 @@ pub enum MenuAction {
     Home,
     Undo,
     Reset,
+    System,
     Russian,
     English,
     Back,
@@ -79,8 +80,9 @@ pub const PAUSE_BUTTONS: &[(f32, MenuAction)] = &[
     (-0.72, MenuAction::Reset),
 ];
 pub const SETTINGS_BUTTONS: &[(f32, MenuAction)] = &[
-    (0.22, MenuAction::Russian),
-    (-0.04, MenuAction::English),
+    (0.32, MenuAction::System),
+    (0.06, MenuAction::Russian),
+    (-0.20, MenuAction::English),
     (-0.75, MenuAction::Back),
 ];
 
@@ -117,8 +119,9 @@ pub fn action_label(action: MenuAction, russian: bool) -> &'static str {
         (Undo, false) => "Undo",
         (Reset, true) => "Начать заново",
         (Reset, false) => "Restart",
-        (Russian, true) => "Русский",
-        (Russian, false) => "Russian",
+        (System, true) => "Системный",
+        (System, false) => "System",
+        (Russian, _) => "Русский",
         (English, true) => "English",
         (English, false) => "English",
         (Back, true) => "Назад",
@@ -197,6 +200,7 @@ pub fn winding_colors(level: &Level, state: &State) -> Vec<bool> {
 }
 
 /// Bottom stitches can wind, wait for a dependency, or unlock another stitch/gate.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BottomMarker {
     Available,
@@ -204,6 +208,7 @@ pub enum BottomMarker {
     Blocked,
 }
 
+#[cfg(test)]
 pub fn bottom_markers(level: &Level, state: &State) -> Vec<Option<BottomMarker>> {
     let mut keys = std::collections::HashSet::new();
     for gate in &level.obstacles {
@@ -465,16 +470,19 @@ impl Animations {
         for fall in &mut self.falls {
             *fall = (*fall - dt.max(0.) / 0.060).max(0.);
         }
-        let mut completed = Vec::new();
+        let mut completed = [(0usize, 0usize); 8];
+        let mut completed_count = 0;
         for (slot, animation) in self.slots.iter_mut().enumerate() {
             if let Some(a) = animation {
                 if let Some(i) = a.advance_parallel(aspect, dt, level, &self.falls) {
-                    completed.push((i, slot));
+                    completed[completed_count] = (i, slot);
+                    completed_count += 1;
                 }
             }
         }
+        let completed = &mut completed[..completed_count];
         completed.sort_by_key(|&(i, _)| level.column(&level.stitches[i]));
-        for (i, slot) in completed {
+        for &(i, slot) in completed.iter() {
             let finishing = state.slots[slot]
                 .as_ref()
                 .filter(|s| s.used + 1 == s.capacity)
@@ -550,6 +558,9 @@ pub struct FramePacing {
     run_count: u32,
     run_total: f32,
     run_worst: f32,
+    // 2 ms buckets; final bucket includes all intervals >= 62 ms.
+    run_histogram: [u32; 32],
+    run_late: u32,
 }
 impl FramePacing {
     pub fn sample(&mut self, dt: f32) -> Option<(f32, f32)> {
@@ -559,6 +570,9 @@ impl FramePacing {
         self.run_count += 1;
         self.run_total += dt;
         self.run_worst = self.run_worst.max(dt);
+        let bucket = ((dt * 500.) as usize).min(self.run_histogram.len() - 1);
+        self.run_histogram[bucket] += 1;
+        self.run_late += u32::from(dt > 1. / 60.);
         if self.count < 120 {
             return None;
         }
@@ -568,14 +582,26 @@ impl FramePacing {
         self.worst = 0.;
         Some(result)
     }
-    pub fn finish(&mut self) -> Option<(u32, f32, f32)> {
+    pub fn finish(&mut self) -> Option<(u32, f32, f32, u32, u32)> {
         let result = if self.run_count == 0 {
             None
         } else {
+            let target = (self.run_count * 95).div_ceil(100);
+            let mut seen = 0;
+            let p95 = self
+                .run_histogram
+                .iter()
+                .position(|&n| {
+                    seen += n;
+                    seen >= target
+                })
+                .unwrap_or(31) as u32;
             Some((
                 self.run_count,
                 self.run_total / self.run_count as f32,
                 self.run_worst,
+                p95 * 2,
+                self.run_late,
             ))
         };
         *self = Self::default();
@@ -723,8 +749,10 @@ mod tests {
         assert!((mean - 0.0101667).abs() < 0.00001);
         assert_eq!(worst, 0.03);
         assert!(pacing.sample(0.01).is_none());
-        let (frames, mean, worst) = pacing.finish().unwrap();
+        let (frames, mean, worst, p95_bucket, late) = pacing.finish().unwrap();
         assert_eq!(frames, 121);
+        assert_eq!(p95_bucket, 10);
+        assert_eq!(late, 1);
         assert!((mean - 0.0101653).abs() < 0.00001);
         assert_eq!(worst, 0.03);
         assert!(pacing.finish().is_none());

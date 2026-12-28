@@ -35,16 +35,19 @@ struct Vertex {
         p /= max(control.b, 0.001);
         if max(abs(p.x),abs(p.y)) > 1. { discard; }
     }
-    let q = vec2(p.x+0.13*p.y, max(abs(p.y)-0.25,0.)*1.22);
-    let light = sqrt(max(0.,1.-dot(q,q)));
-    let relief = 1.-smoothstep(0.38,1.15,footprint);
-    var twist = 0.;
-    if footprint < 0.65 {
-        twist = (1.-smoothstep(0.10,0.65,footprint)) *
-            (0.065*sin(p.x*22.+p.y*9.) + 0.035*sin(p.x*39.-p.y*12.));
-    }
-    let light2 = light * light;
-    let shaded = texel.rgb*(0.72+0.34*light+twist-0.07*p.y)
-        + vec3(0.075,0.065,0.05)*light2*light2;
-    return vec4(mix(texel.rgb*0.98,shaded,0.12+0.88*relief),1.);
+    // Two diagonally plied cotton bundles form a soft embroidered cross.
+    // The local fibers have a matte diffuse response, not white bead highlights.
+    let a = vec2((p.x+p.y)*0.7071,(p.x-p.y)*0.7071);
+    let b = vec2(a.y,a.x);
+    let da = abs(a.y)*1.9 + max(abs(a.x)-0.80,0.)*1.8;
+    let db = abs(b.y)*1.9 + max(abs(b.x)-0.80,0.)*1.8;
+    let ta = 1.-smoothstep(0.72,1.0,da);
+    let tb = 1.-smoothstep(0.72,1.0,db);
+    let relief = 1.-smoothstep(0.30,1.15,footprint);
+    let lower = 0.69 + 0.23*max(0.,1.-db*db);
+    let upper = 0.76 + 0.30*max(0.,1.-da*da) - 0.09*a.y;
+    let detail = 1.-smoothstep(0.12,0.65,footprint);
+    let fibers = detail*(0.065*cos(a.x*38.+a.y*10.) + 0.035*cos(a.x*67.-a.y*17.));
+    let braid = mix(mix(0.62,lower,tb),upper+fibers,ta);
+    return vec4(texel.rgb*mix(0.99,braid,relief),1.);
 }

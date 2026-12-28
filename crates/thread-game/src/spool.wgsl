@@ -26,7 +26,7 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let cs = cos(spin);
     let sn = sin(spin);
     var position = v.position;
-    if v.material.x > 0.5 && v.material.x < 1.5 {
+    if (v.material.x > 0.5 && v.material.x < 1.5) || v.material.x > 2.5 {
         let radius = (0.30 + 0.34 * sqrt(clamp(v.shape.w,0.,1.))) / 0.64;
         position.x *= radius;
         position.z *= radius;
@@ -47,31 +47,27 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
 }
 @fragment fn fragment(v: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(v.normal);
-    let key = max(dot(n, normalize(vec3(-0.45, 0.75, -0.85))), 0.);
-    let rim = pow(1. - abs(n.z), 3.);
-    let spec = pow(max(dot(n, normalize(vec3(-0.25, 0.35, -1.))), 0.), 24.);
-    let light = 0.68 + 0.32 * key;
+    let key = max(dot(n, vec3(-0.38,0.62,-0.69)), 0.);
+    let fill = max(dot(n, vec3(0.75,0.20,-0.63)), 0.);
+    let light = 0.61 + 0.34*key + 0.12*fill;
+    let radius = length(v.local.xz);
     var color = v.tint.rgb;
-    if v.material.x > 1.5 {
-        color = vec3(0.35,0.27,0.21);
+    if v.material.x > 1.5 && v.material.x < 2.5 {
+        color = vec3(0.22,0.13,0.07);
     } else if v.material.x < 0.5 {
-        let radius = length(v.local.xz);
-        let grain = sin(radius * 115. + sin(v.local.x * 19.) * 1.4);
-        color = vec3(0.90, 0.79, 0.66) * (0.98 + 0.025 * grain);
-        color += vec3(0.07, 0.055, 0.04) * spec;
+        let phase = radius*100.+v.local.x*13.;
+        let grain = cos(phase)*(1.-smoothstep(0.8,3.8,fwidth(phase)));
+        color = vec3(0.74,0.52,0.31)*(0.93+0.074*grain);
     } else {
-        // Distinct cotton wraps remain visible even on the small rack spools.
-        let angle = atan2(v.local.z, v.local.x);
-        let strand = v.material.y * 48. - angle;
-        let detail = 1. - smoothstep(1.0, 4.0, fwidth(strand));
-        let twist = cos(angle * 13. + v.material.y * 95.) * detail;
-        let ridge = 0.5 + 0.5*cos(strand);
-        let fiber = 0.76 + 0.29*sqrt(ridge)*detail + 0.15*(1.-detail) + 0.045*twist;
-        let height = (v.material.y + 0.60) / 1.20;
-        let lip = exp(-pow((height-0.98)*30.,2.));
-        color = color * fiber * 1.12
-            + vec3(0.045,0.036,0.025)*lip*detail
-            + color * rim * 0.06;
+        // Helical wraps and fine ply follow the rotating mesh. Filter fibers
+        // below a pixel, preserving the broad yarn ridges at rack scale.
+        let phase = select(v.material.y*89.+v.local.x*5.,radius*125.,v.material.x > 2.5);
+        let visibility = 1.-smoothstep(0.75,3.5,fwidth(phase));
+        let ridge = 0.5+0.5*cos(phase);
+        let ply_phase = phase*1.8+v.local.z*56.;
+        let ply = cos(ply_phase)*(1.-smoothstep(0.6,3.0,fwidth(ply_phase)));
+        let yarn = 0.94 + visibility*(0.22*(ridge-0.55)) + 0.07*ply;
+        color *= yarn * (0.97 + 0.06*key);
     }
     return vec4(color * light, v.tint.a);
 }
