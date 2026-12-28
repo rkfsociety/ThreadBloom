@@ -173,4 +173,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   digest in the release workflow.
 - [x] Refine small-scale yarn contrast, increase UI glyph resolution and draw
   theme-specific margin motifs separately after reviewing the screenshots.
+- [x] Batch every board into a textured quad and index the spool meshes to
+  reduce vertex work observed during Android emulator animation.
 - [ ] Verify smoothness and visual quality on physical Android devices.

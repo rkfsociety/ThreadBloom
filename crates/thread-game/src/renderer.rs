@@ -315,13 +315,6 @@ impl Gpu {
     pub(crate) fn layout(&self) -> ([f32; 2], [f32; 2]) {
         play::layout(self.config.width as f32 / self.config.height as f32)
     }
-    fn point(&self, p: [f32; 2]) -> [f32; 2] {
-        let (c, s) = self.layout();
-        [
-            c[0] + (p[0] * 2. - 1.) * s[0],
-            c[1] + (1. - p[1] * 2.) * s[1],
-        ]
-    }
     /// Draw centered, antialiased glyphs at a physical scale.
     fn label(
         &self,
@@ -418,7 +411,6 @@ impl Gpu {
             color: [0.89, 0.86, 0.82, 1.],
             shape: [0., size[0], size[1], 0.],
         });
-        let radius = size[0] * level.cell_size;
         let aspect = self.config.width as f32 / self.config.height as f32;
         // A column is ordered top to bottom. Only the column whose lowest
         // pixel was consumed interpolates from its old height.
@@ -441,83 +433,25 @@ impl Gpu {
             });
         }
         let bottom_markers = Arc::clone(&self.marker_cache);
-        let gates: Vec<_> = level
-            .obstacles
-            .iter()
-            .filter(|o| !state.obstacle_open(level, o))
-            .collect();
-        let board_index = if level.side() > 64 {
-            let index = instances.len() as u32;
-            instances.push(Instance {
-                position: center,
-                color: [1.; 4],
-                shape: [0., size[0], size[1], level.side() as f32],
-            });
-            self.board.update(
-                &self.queue,
-                crate::board::BoardScene {
-                    level,
-                    state,
-                    markers: &bottom_markers,
-                    falls,
-                    animations,
-                    original: completion.is_some() && state.won(),
-                },
-            );
-            Some(index)
-        } else {
-            self.board.invalidate();
-            None
-        };
-        if board_index.is_some() {
-            // Dense boards are drawn in one textured quad below.
-        } else if completion.is_some() && state.won() {
-            // The result shows the original artwork after all threads are wound.
-            for stitch in &level.stitches {
-                instances.push(Instance {
-                    position: self.point(stitch.position),
-                    color: rgb(level.palette[stitch.color as usize]),
-                    shape: [1., radius, radius * aspect, stitch.color as f32],
-                });
-            }
-        } else {
-            for (x, col) in state.stacks.iter().enumerate() {
-                let fall = falls.get(x).copied().unwrap_or(0.);
-                for (height, &i) in col.iter().rev().enumerate() {
-                    let stitch = &level.stitches[i];
-                    let pos = self.point([
-                        (x as f32 + 0.5) * level.cell_size,
-                        1. - (height as f32 + 0.5 + fall) * level.cell_size,
-                    ]);
-                    let mut color = rgb(level.palette[stitch.color as usize]);
-                    let marker = bottom_markers[i];
-                    let locked = gates.iter().any(|o| o.covers(stitch.position))
-                        || marker == Some(play::BottomMarker::Blocked);
-                    if locked {
-                        for c in &mut color[..3] {
-                            *c = *c * 0.80 + 0.12;
-                        }
-                    }
-                    let r = match animations
-                        .iter()
-                        .flatten()
-                        .find(|a| matches!(a.phase, Phase::Wind(j, _) if j == i))
-                    {
-                        Some(Animation {
-                            phase: Phase::Wind(j, _),
-                            t,
-                            ..
-                        }) if *j == i => radius * (1. - t * t),
-                        _ => radius,
-                    };
-                    instances.push(Instance {
-                        position: pos,
-                        color,
-                        shape: [1., r, r * aspect, stitch.color as f32],
-                    });
-                }
-            }
-        }
+        // All picture sizes use one textured quad. The control row preserves
+        // per-column gravity and winding without thousands of GPU instances.
+        let board_index = Some(instances.len() as u32);
+        instances.push(Instance {
+            position: center,
+            color: [1.; 4],
+            shape: [0., size[0], size[1], level.side() as f32],
+        });
+        self.board.update(
+            &self.queue,
+            crate::board::BoardScene {
+                level,
+                state,
+                markers: &bottom_markers,
+                falls,
+                animations,
+                original: completion.is_some() && state.won(),
+            },
+        );
         if transition > 0. {
             instances.push(Instance {
                 position: center,
@@ -1011,12 +945,13 @@ impl Gpu {
             pass.set_pipeline(&self.spools.pipeline);
             pass.set_vertex_buffer(0, self.spools.mesh.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
+            pass.set_index_buffer(self.spools.indices.slice(..), wgpu::IndexFormat::Uint32);
             let range = if self.quality.reduced {
                 &self.spools.reduced
             } else {
                 &self.spools.detailed
             };
-            pass.draw(range.clone(), spool_start..instances.len() as u32);
+            pass.draw_indexed(range.clone(), 0, spool_start..instances.len() as u32);
         }
         self.queue.submit(Some(encoder.finish()));
         frame.present();

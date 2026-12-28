@@ -25,10 +25,6 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn invalidate(&mut self) {
-        self.level_key = 0;
-    }
-
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dense embroidery"),

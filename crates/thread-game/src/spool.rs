@@ -12,6 +12,7 @@ struct Vertex {
 pub struct Spools {
     pub pipeline: wgpu::RenderPipeline,
     pub mesh: wgpu::Buffer,
+    pub indices: wgpu::Buffer,
     pub detailed: std::ops::Range<u32>,
     pub reduced: std::ops::Range<u32>,
     pub depth: wgpu::TextureView,
@@ -58,6 +59,7 @@ impl Spools {
             (0., 0.61),
         ];
         let mut vertices = Vec::new();
+        let mut indices = Vec::<u32>::new();
         let reduced_profile: [(f32, f32); 12] = [
             (0., -0.85),
             (0.60, -0.85),
@@ -73,13 +75,14 @@ impl Spools {
             (0., 0.61),
         ];
         let mut mesh_range = |profile: &[(f32, f32)], sides: usize, core: usize, hole: usize| {
-            let start = vertices.len() as u32;
+            let start = indices.len() as u32;
             for (i, pair) in profile.windows(2).enumerate() {
                 let (r0, y0) = pair[0];
                 let (r1, y1) = pair[1];
                 let dr = r1 - r0;
                 let dy = y1 - y0;
                 let norm = (dr * dr + dy * dy).sqrt();
+                let base = vertices.len() as u32;
                 for j in 0..sides {
                     let make = |r: f32, y: f32, k: usize| {
                         let angle = k as f32 * std::f32::consts::TAU / sides as f32;
@@ -99,14 +102,18 @@ impl Spools {
                             ],
                         }
                     };
-                    let a = make(r0, y0, j);
-                    let b = make(r1, y1, j);
-                    let c = make(r1, y1, j + 1);
-                    let d = make(r0, y0, j + 1);
-                    vertices.extend_from_slice(&[a, b, c, a, c, d]);
+                    vertices.extend_from_slice(&[make(r0, y0, j), make(r1, y1, j)]);
+                }
+                for j in 0..sides as u32 {
+                    let a = base + j * 2;
+                    let b = a + 1;
+                    let d = base + ((j + 1) % sides as u32) * 2;
+                    let c = d + 1;
+                    indices.extend_from_slice(&[a, b, c, a, c, d]);
                 }
             }
             // The spindle remains visible above the growing yarn cylinder.
+            let base = vertices.len() as u32;
             for j in 0..sides {
                 let make = |k: usize, y: f32| {
                     let angle = k as f32 * std::f32::consts::TAU / sides as f32;
@@ -117,15 +124,16 @@ impl Spools {
                         material: [0., y],
                     }
                 };
-                let (a, b, c, d) = (
-                    make(j, -0.60),
-                    make(j, 0.60),
-                    make(j + 1, 0.60),
-                    make(j + 1, -0.60),
-                );
-                vertices.extend_from_slice(&[a, b, c, a, c, d]);
+                vertices.extend_from_slice(&[make(j, -0.60), make(j, 0.60)]);
             }
-            start..vertices.len() as u32
+            for j in 0..sides as u32 {
+                let a = base + j * 2;
+                let b = a + 1;
+                let d = base + ((j + 1) % sides as u32) * 2;
+                let c = d + 1;
+                indices.extend_from_slice(&[a, b, c, a, c, d]);
+            }
+            start..indices.len() as u32
         };
         let detailed = mesh_range(&profile, 24, 6, 13);
         // Keep the same silhouette and material regions with fewer bevels
@@ -135,6 +143,11 @@ impl Spools {
             label: Some("Lathed spool"),
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
+        });
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Spool mesh indices"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Spool"),
@@ -174,6 +187,7 @@ impl Spools {
         Self {
             pipeline,
             mesh,
+            indices,
             detailed,
             reduced,
             depth: Self::depth(device, config.width, config.height),
