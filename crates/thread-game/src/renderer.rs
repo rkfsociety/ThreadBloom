@@ -47,7 +47,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) russian: bool,
     pub(crate) screen: play::Screen,
     pub(crate) progress: &'a progress::Progress,
-    pub(crate) menu_page: usize,
+    pub(crate) map_scroll: f32,
+    pub(crate) map_clock: f32,
+    pub(crate) unlock_flash: &'a [f32],
     pub(crate) feedback: Option<play::Feedback>,
     pub(crate) transition: f32,
     pub(crate) completion: Option<bool>,
@@ -65,8 +67,6 @@ pub(crate) struct Gpu {
     pub(crate) config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     font_bindings: wgpu::BindGroup,
-    preview_atlas: wgpu::Texture,
-    preview_revisions: [u8; LEVEL_COUNT],
     instances: wgpu::Buffer,
     capacity: usize,
     // Per-frame instance scratch buffers reused across frames to avoid
@@ -297,8 +297,6 @@ impl Gpu {
             config,
             pipeline,
             font_bindings,
-            preview_atlas,
-            preview_revisions: [4; LEVEL_COUNT],
             instances,
             capacity,
             frame_instances: Vec::with_capacity(capacity),
@@ -427,52 +425,6 @@ impl Gpu {
         );
     }
 
-    // Existing saved campaigns may use older immutable pictures. Replace
-    // just those tiles, once per revision, instead of displaying the new art.
-    fn update_preview_revisions(&mut self, progress: &progress::Progress) {
-        for i in 0..LEVEL_COUNT {
-            let revision = progress.level_revision(i);
-            if revision == self.preview_revisions[i] {
-                continue;
-            }
-            self.preview_revisions[i] = revision;
-            let generated;
-            let colors = if revision == 4 {
-                &previews()[i].colors
-            } else {
-                generated = crate::preview::colors(&progress.level(i));
-                &generated
-            };
-            let mut pixels = Vec::with_capacity(48 * 48 * 4);
-            for &c in colors {
-                pixels.extend(art_rgb(c).map(|v| (v * 255.).round() as u8));
-            }
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.preview_atlas,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: (i % 4 * 48) as u32,
-                        y: (i / 4 * 48) as u32,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(48 * 4),
-                    rows_per_image: Some(48),
-                },
-                wgpu::Extent3d {
-                    width: 48,
-                    height: 48,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-    }
-
     pub(crate) fn render(&mut self, scene: Scene<'_>) {
         let Scene {
             level,
@@ -483,7 +435,9 @@ impl Gpu {
             russian,
             screen,
             progress,
-            menu_page,
+            map_scroll,
+            map_clock,
+            unlock_flash,
             feedback,
             transition,
             completion,
@@ -493,7 +447,9 @@ impl Gpu {
         instances.clear();
         let (center, size) = self.layout();
         let aspect = self.config.width as f32 / self.config.height as f32;
-        let lost = animations.iter().all(Option::is_none) && state.lost(level);
+        let lost = screen == play::Screen::Playing
+            && animations.iter().all(Option::is_none)
+            && state.lost(level);
         let mut board_index = None;
         self.spool_scratch.clear();
         if screen == play::Screen::Playing {
@@ -562,17 +518,33 @@ impl Gpu {
                             play::Rejection::Full => [0.97, 0.73, 0.72, 1.],
                         }
                     } else if unlocked {
-                        [0.85, 0.79, 0.73, 1.]
+                        [0.98, 0.96, 0.93, 1.]
                     } else {
-                        [0.94, 0.91, 0.86, 1.]
+                        [0.62, 0.56, 0.53, 1.]
                     },
-                    shape: [6., dx * 0.465, dy * 0.45, 0.],
+                    shape: [if unlocked { 6. } else { 7. }, dx * 0.465, dy * 0.45, 0.],
                 });
+                if let Some(&flash) = unlock_flash.get(i).filter(|&&t| t > 0.) {
+                    instances.push(Instance {
+                        position,
+                        color: [0.98, 0.95, 0.65, (flash / 0.32) * 0.40],
+                        shape: [6., dx * 0.465, dy * 0.45, 0.],
+                    });
+                }
                 if queued {
                     instances.push(Instance {
-                        position: [position[0], position[1] - dy * 0.20],
-                        color: [0.80, 0.74, 0.70, 1.],
-                        shape: [10., scale * 1.02 / aspect, scale * 0.43, 0.],
+                        position: [position[0], position[1] - dy * 0.10],
+                        color: if unlocked {
+                            [0.81, 0.72, 0.65, 1.]
+                        } else {
+                            [0.48, 0.41, 0.39, 1.]
+                        },
+                        shape: [
+                            10.,
+                            (dx * 0.43).min(dy * 0.43 / aspect),
+                            (dy * 0.43).min(dx * aspect * 0.43),
+                            0.,
+                        ],
                     });
                 }
                 let Some(id) = level.rack_color(i, state.extracted[i]) else {
@@ -581,7 +553,7 @@ impl Gpu {
                 if queued {
                     let remaining = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
                         [level.rack_count(i) - state.extracted[i]];
-                    let height = (dy * 0.040).min(dx * aspect * 0.045);
+                    let height = (dy * 0.11).min(dx * aspect * 0.13);
                     self.label(
                         &mut instances,
                         remaining,
@@ -595,19 +567,14 @@ impl Gpu {
                         position[0] + scale * 0.08 / aspect,
                         position[1] - scale * 0.72,
                     ],
-                    color: [0.45, 0.35, 0.30, 0.22],
+                    color: [0.30, 0.23, 0.20, if unlocked { 0.38 } else { 0.20 }],
                     shape: [2., scale * 1.12 / aspect, scale * 0.55, 0.],
                 });
-                let mut color = art_rgb(level.palette[id as usize]);
-                if !unlocked {
-                    for channel in &mut color[..3] {
-                        *channel *= 0.87;
-                    }
-                }
+                let color = art_rgb(level.palette[id as usize]);
                 self.spool_scratch.push(Instance {
                     position,
                     color,
-                    shape: play::spool_shape(id, scale, aspect, 0.76),
+                    shape: play::spool_shape(id, scale, aspect, 0.),
                 });
             }
             for (i, spool) in state.slots.iter().enumerate() {
@@ -658,7 +625,7 @@ impl Gpu {
                     spool.color,
                     h,
                     aspect,
-                    0.76 + 0.24 * fill / spool.capacity as f32,
+                    fill / spool.capacity as f32,
                 );
                 shape[0] += turn;
                 self.spool_scratch.push(Instance {
@@ -726,22 +693,101 @@ impl Gpu {
             Self::backdrop(&mut instances, "dawn", aspect, true);
             match screen {
                 Screen::Home => {
-                    // A woven flower emblem anchors the title screen.
-                    instances.push(Instance {
-                        position: [0., 0.61],
-                        color: [0.62, 0.21, 0.30, 1.],
-                        shape: [16., 0.22 / aspect, 0.22, 0.],
-                    });
-                    instances.push(Instance {
-                        position: [0., -0.78],
-                        color: [0.34, 0.45, 0.24, 0.82],
-                        shape: [20., 0.53, 0.13, 0.],
-                    });
+                    let current = progress.current_unfinished();
                     self.label(
                         &mut instances,
                         "ThreadBloom",
-                        [0., 0.32],
-                        0.085_f32.min(aspect * 0.20),
+                        [-0.20, 0.87],
+                        0.046_f32.min(aspect * 0.12),
+                        aspect,
+                    );
+                    instances.push(Instance {
+                        position: [0.75, 0.89],
+                        color: [0.98, 0.95, 0.91, 1.],
+                        shape: [6., 0.225, 0.076, 0.],
+                    });
+                    self.label(
+                        &mut instances,
+                        if russian { "Настройки" } else { "Settings" },
+                        [0.75, 0.89],
+                        0.022_f32.min(aspect * 0.055),
+                        aspect,
+                    );
+                    instances.push(Instance {
+                        position: [0., 0.045],
+                        color: [0.72, 0.59, 0.57, 0.80],
+                        shape: [6., 0.014 / aspect, 0.665, 0.],
+                    });
+                    let r = 0.105_f32.min(aspect * 0.30);
+                    for i in 0..LEVEL_COUNT {
+                        let y = play::map_y(i, map_scroll);
+                        if !(-0.49..0.64).contains(&y) {
+                            continue;
+                        }
+                        let done = progress.completed.contains(&i);
+                        let active = current == Some(i);
+                        let tint = if done {
+                            [0.57, 0.75, 0.56, 1.]
+                        } else if active {
+                            [0.92, 0.64, 0.58, 1.]
+                        } else {
+                            [0.79, 0.76, 0.76, 1.]
+                        };
+                        instances.push(Instance {
+                            position: [0., y - 0.012],
+                            color: [0.30, 0.22, 0.20, 0.23],
+                            shape: [2., r * 1.3 / aspect, r * 0.65, 0.],
+                        });
+                        instances.push(Instance {
+                            position: [0., y],
+                            color: tint,
+                            shape: [23., r / aspect, r, 0.],
+                        });
+                        self.label(
+                            &mut instances,
+                            &format!("{}", i + 1),
+                            [0., y - 0.012],
+                            0.044,
+                            aspect,
+                        );
+                        if done {
+                            instances.push(Instance {
+                                position: [r * 1.25 / aspect, y + 0.048],
+                                color: [0.18, 0.42, 0.22, 1.],
+                                shape: [22., 0.035 / aspect, 0.035, 0.],
+                            });
+                        }
+                    }
+                    let pulse = play::play_pulse(map_clock);
+                    instances.push(Instance {
+                        position: [0., play::PLAY_Y - 0.012],
+                        color: [0.42, 0.29, 0.26, 0.22],
+                        shape: [6., 0.70 * pulse, 0.10 * pulse, 0.],
+                    });
+                    instances.push(Instance {
+                        position: [0., play::PLAY_Y],
+                        color: if current.is_some() {
+                            [0.82, 0.50, 0.48, 1.]
+                        } else {
+                            [0.76, 0.75, 0.70, 1.]
+                        },
+                        shape: [6., 0.70 * pulse, 0.095 * pulse, 0.],
+                    });
+                    self.label(
+                        &mut instances,
+                        if current.is_none() {
+                            if russian {
+                                "Все уровни пройдены"
+                            } else {
+                                "All levels completed"
+                            }
+                        } else if russian {
+                            "Играть"
+                        } else {
+                            "Play"
+                        },
+                        [0., play::PLAY_Y],
+                        0.045 * pulse,
                         aspect,
                     );
                 }
@@ -763,13 +809,6 @@ impl Gpu {
                     0.07_f32.min(aspect * 0.19),
                     aspect,
                 ),
-                Screen::Levels => self.label(
-                    &mut instances,
-                    if russian { "Уровни" } else { "Levels" },
-                    [0., 0.79],
-                    0.065_f32.min(aspect * 0.19),
-                    aspect,
-                ),
                 Screen::Playing => unreachable!(),
             }
             for &(y, action) in play::menu_buttons(screen) {
@@ -788,108 +827,6 @@ impl Gpu {
                     aspect,
                 );
             }
-            if screen == Screen::Levels {
-                self.update_preview_revisions(progress);
-                for i in menu_page * play::MENU_PAGE_SIZE
-                    ..((menu_page + 1) * play::MENU_PAGE_SIZE).min(LEVEL_COUNT)
-                {
-                    let [x, y] = play::menu_cell(i % play::MENU_PAGE_SIZE);
-                    let unlocked = i < progress.unlocked;
-                    instances.push(Instance {
-                        position: [x, y],
-                        color: if unlocked {
-                            [0.80, 0.59, 0.52, 1.]
-                        } else {
-                            [0.89, 0.86, 0.81, 1.]
-                        },
-                        shape: [6., 0.43, 0.195, 0.],
-                    });
-                    let r = 0.135_f32.min(0.37 * aspect);
-                    instances.push(Instance {
-                        position: [x, y + 0.042],
-                        color: [1., 1., 1., 1.],
-                        shape: [18., r / aspect, r, i as f32],
-                    });
-                    if !unlocked || progress.completed.contains(&i) {
-                        instances.push(Instance {
-                            position: [x + 0.35, y + 0.145],
-                            color: if unlocked {
-                                [0.14, 0.39, 0.19, 1.]
-                            } else {
-                                [0.28, 0.24, 0.23, 1.]
-                            },
-                            shape: [if unlocked { 22. } else { 21. }, 0.026 / aspect, 0.026, 0.],
-                        });
-                    }
-                    let names = if russian {
-                        [
-                            "Цветок",
-                            "Лист",
-                            "Звезда",
-                            "Бабочка",
-                            "Гавань",
-                            "Фонарь",
-                            "Кои",
-                            "Сад",
-                            "Луна",
-                            "Гриб",
-                            "Рыба",
-                            "Орхидея",
-                        ]
-                    } else {
-                        [
-                            "Bloom",
-                            "Leaf",
-                            "Star",
-                            "Butterfly",
-                            "Harbor",
-                            "Lantern",
-                            "Koi",
-                            "Garden",
-                            "Moon",
-                            "Mushroom",
-                            "Sailfish",
-                            "Orchid",
-                        ]
-                    };
-                    self.label(
-                        &mut instances,
-                        names[i],
-                        [x, y - 0.15],
-                        0.027_f32.min(aspect * 0.07),
-                        aspect,
-                    );
-                }
-                for (x, label, enabled) in [
-                    (-0.76, "<", menu_page > 0),
-                    (
-                        0.76,
-                        ">",
-                        (menu_page + 1) * play::MENU_PAGE_SIZE < LEVEL_COUNT,
-                    ),
-                ] {
-                    if enabled {
-                        instances.push(Instance {
-                            position: [x, -0.79],
-                            color: [0.93, 0.84, 0.82, 1.],
-                            shape: [6., 0.18, 0.075, 0.],
-                        });
-                        self.label(&mut instances, label, [x, -0.79], 0.045, aspect);
-                    }
-                }
-                instances.push(Instance {
-                    position: [0., -0.79],
-                    color: [0.93, 0.84, 0.82, 1.],
-                    shape: [6., 0.43, 0.075, 0.],
-                });
-                self.label(
-                    &mut instances,
-                    if russian { "Назад" } else { "Back" },
-                    [0., -0.79],
-                    0.040,
-                    aspect,
-                );
-            }
         }
         if let Some(has_next) = completion
             .or(lost.then_some(false))
@@ -905,7 +842,7 @@ impl Gpu {
             } else if has_next {
                 MenuAction::Continue
             } else {
-                MenuAction::Levels
+                MenuAction::Home
             };
             self.panel_button(
                 &mut instances,
@@ -922,13 +859,15 @@ impl Gpu {
                 true,
                 aspect,
             );
-            self.panel_button(
-                &mut instances,
-                [0., -0.77],
-                play::action_label(MenuAction::Reset, russian),
-                false,
-                aspect,
-            );
+            if lost {
+                self.panel_button(
+                    &mut instances,
+                    [0., -0.77],
+                    play::action_label(MenuAction::Reset, russian),
+                    false,
+                    aspect,
+                );
+            }
         }
         if let Some(t) = celebration {
             for i in 0..28 {
@@ -1087,3 +1026,4 @@ mod tests {
         assert_eq!(std::mem::align_of::<Instance>(), 4);
     }
 }
+

@@ -280,18 +280,18 @@ def start():
 def continue_from_home():
     """A cold process start always opens the title screen."""
     home = screen("home")
-    tap(360, 1037)  # Settings
+    tap(630, 79)  # Settings
     settings = screen("settings")
     if home == settings:
         raise RuntimeError("Settings did not open from the title screen")
     tap(360, 1260)  # Back
-    tap(360, 706)   # Continue
+    tap(360, 1296)   # Play
     check("continued", False)
 
 
 def smoke_language():
     """Exercise all three modes and verify a manual choice survives restart."""
-    tap(360, 1037)  # Settings
+    tap(630, 79)  # Settings
     system = screen("settings-system")
     tap(360, 677)   # Russian
     russian = screen("settings-russian")
@@ -302,7 +302,7 @@ def smoke_language():
     tap(360, 677)
     adb("shell", "am", "force-stop", PACKAGE)
     start()
-    tap(360, 1037)
+    tap(630, 79)
     persisted = screen("settings-russian-restarted")
     # Ignore pixels outside the sheet; compare the selected state and labels.
     if persisted[200*2880:1200*2880] != russian[200*2880:1200*2880]:
@@ -444,6 +444,8 @@ def main():
     check("won", True)
     check_finished_art()
     tap(360, 1073)
+    screen("map-next-level")
+    tap(360, 1296)
     check("leaf", False)
     tap_and_settle(round(14.4 + 0.5 * 86.4), 891)
     tap(634, 62)
@@ -481,19 +483,17 @@ def main():
     start()
     continue_from_home()
     check("recreated", False)
-    # Open the campaign picker and exercise both pages on the actual surface.
+    # Map browsing must not start another level; Play resumes only the
+    # current uncompleted level regardless of the visible map position.
     tap(634, 62)
-    tap(360, 547)  # Levels
-    first_page = capture()
-    screen("levels-page-one")
-    tap(634, 1289)
-    second_page = capture()
-    screen("levels-page-two")
-    if first_page == second_page:
-        raise RuntimeError("Level picker did not advance to the second page")
-    tap(86, 1289)
-    screen("levels-page-return")
-    tap(360, 1289)
+    tap(360, 893)  # Main menu
+    screen("map-centered")
+    adb("shell", "input", "swipe", "360", "370", "360", "930", "500")
+    screen("map-future")
+    tap(360, 550)  # A visible cube is not interactive.
+    screen("map-browse-only")
+    tap(360, 1296)
+    check("map-resume", False)
     smoke_dense_import()
     check_no_failures(baseline)
 

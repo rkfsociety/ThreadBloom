@@ -141,7 +141,7 @@ impl Spools {
                     Vertex {
                         position: [0.30 * cos, y, 0.30 * sin],
                         normal: [cos, 0., sin],
-                        material: [0., y],
+                        material: [4., y],
                     }
                 };
                 vertices.extend_from_slice(&[make(j, -0.60), make(j, 0.60)]);
@@ -228,3 +228,4 @@ mod tests {
         assert_eq!(std::mem::align_of::<Vertex>(), 4);
     }
 }
+

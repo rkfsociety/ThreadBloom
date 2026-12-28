@@ -213,3 +213,18 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   wrap spatial frequency, enlarged previews, added lock/completion marks,
   and replaced the emblem with an original embroidered botanical branch.
   Re-rendered the revised screens and checked their alignment and readability.
+
+
+## v0.14.0 candidate — progress map and winding
+
+- Implemented read-only progress map, first-unfinished Play, RU/EN settings,
+  and a transition to the next level after the victory display.
+- Empty spools, colored flanges, neutral core, fill-radius growth, distinct
+  cell depth and queue holes, including interior and lower rows.
+- Shared scan reserves multiple colors before committing a spatial batch.
+  Revision-four campaign geometry and single-target scan retained for saves.
+- Local Python witness replay: 12/12 levels empty all stitches and slots;
+  minimum pairwise OKLab distance across palettes at least 0.104.
+- Local Python tests: 25/25 passed. Rust formatting, tests, Clippy, Android
+  smoke, screenshots, physical-device performance and production release remain
+  pending until CI and Android verification are actually performed.

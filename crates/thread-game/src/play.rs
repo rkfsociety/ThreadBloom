@@ -48,14 +48,12 @@ pub enum Screen {
     Home,
     Playing,
     Pause,
-    Levels,
     Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     Continue,
-    Levels,
     Settings,
     Home,
     Undo,
@@ -66,14 +64,17 @@ pub enum MenuAction {
     Back,
 }
 
-pub const HOME_BUTTONS: &[(f32, MenuAction)] = &[
-    (0.02, MenuAction::Continue),
-    (-0.23, MenuAction::Levels),
-    (-0.48, MenuAction::Settings),
-];
+pub const MAP_SPACING: f32 = 0.30;
+pub const MAP_CENTER: f32 = 0.10;
+pub const PLAY_Y: f32 = -0.80;
+pub fn map_y(index: usize, scroll: f32) -> f32 {
+    MAP_CENTER + (index as f32 - scroll) * MAP_SPACING
+}
+pub fn play_pulse(time: f32) -> f32 {
+    1.025 - 0.025 * (time * std::f32::consts::PI).cos()
+}
 pub const PAUSE_BUTTONS: &[(f32, MenuAction)] = &[
     (0.48, MenuAction::Continue),
-    (0.24, MenuAction::Levels),
     (0., MenuAction::Settings),
     (-0.24, MenuAction::Home),
     (-0.48, MenuAction::Undo),
@@ -88,7 +89,6 @@ pub const SETTINGS_BUTTONS: &[(f32, MenuAction)] = &[
 
 pub fn menu_buttons(screen: Screen) -> &'static [(f32, MenuAction)] {
     match screen {
-        Screen::Home => HOME_BUTTONS,
         Screen::Pause => PAUSE_BUTTONS,
         Screen::Settings => SETTINGS_BUTTONS,
         _ => &[],
@@ -96,6 +96,15 @@ pub fn menu_buttons(screen: Screen) -> &'static [(f32, MenuAction)] {
 }
 
 pub fn menu_action(screen: Screen, x: f32, y: f32) -> Option<MenuAction> {
+    if screen == Screen::Home {
+        if x.abs() < 0.735 && (y - PLAY_Y).abs() < 0.11 {
+            return Some(MenuAction::Continue);
+        }
+        if (x - 0.75).abs() < 0.23 && (y - 0.89).abs() < 0.085 {
+            return Some(MenuAction::Settings);
+        }
+        return None;
+    }
     if x.abs() > 0.72 {
         return None;
     }
@@ -109,8 +118,6 @@ pub fn action_label(action: MenuAction, russian: bool) -> &'static str {
     match (action, russian) {
         (Continue, true) => "Продолжить",
         (Continue, false) => "Continue",
-        (Levels, true) => "Уровни",
-        (Levels, false) => "Levels",
         (Settings, true) => "Настройки",
         (Settings, false) => "Settings",
         (Home, true) => "Главное меню",
@@ -127,37 +134,6 @@ pub fn action_label(action: MenuAction, russian: bool) -> &'static str {
         (Back, true) => "Назад",
         (Back, false) => "Back",
     }
-}
-
-/// Two-column level picker. Rendering and input share these bounds.
-pub const MENU_PAGE_SIZE: usize = 6;
-pub fn menu_page_hit(x: f32, y: f32) -> Option<i32> {
-    if (y + 0.79).abs() < 0.075 {
-        if (x + 0.76).abs() < 0.18 {
-            return Some(-1);
-        }
-        if (x - 0.76).abs() < 0.18 {
-            return Some(1);
-        }
-    }
-    None
-}
-pub fn menu_cell(i: usize) -> [f32; 2] {
-    [
-        if i.is_multiple_of(2) { -0.48 } else { 0.48 },
-        0.49 - (i / 2) as f32 * 0.42,
-    ]
-}
-
-pub fn menu_hit(count: usize, x: f32, y: f32) -> Option<usize> {
-    (0..count).find(|&i| {
-        let [cx, cy] = menu_cell(i);
-        (x - cx).abs() < 0.43 && (y - cy).abs() < 0.195
-    })
-}
-
-pub fn menu_close_hit(x: f32, y: f32) -> bool {
-    x.abs() < 0.43 && (y + 0.79).abs() < 0.075
 }
 
 pub fn toolbar_hit(x: f32, y: f32, menu: bool) -> Option<usize> {
@@ -515,6 +491,13 @@ impl Animations {
                 .as_ref()
                 .is_none_or(|a| matches!(a.phase, Phase::Waiting))
         });
+        // A continuous scan batch commits together in spatial order, even
+        // when one slot is winding its first thread. This keeps the cursor
+        // identical to the solver and to the persisted Action::Wind sequence.
+        let first_thread = targets
+            .iter()
+            .any(|&(_, slot)| state.slots[slot].as_ref().is_some_and(|s| s.used == 0));
+        let synchronized = level.scan_winding && level.parallel_winding;
         for (i, slot) in targets {
             let fall = self.falls[level.column(&level.stitches[i])];
             let start = bottom_position(level, i, fall, aspect);
@@ -530,7 +513,9 @@ impl Animations {
                 target: slot,
                 t: 0.,
                 acc: 0.,
-                duration: if state.slots[slot].as_ref().is_some_and(|s| s.used == 0) {
+                duration: if (synchronized && first_thread)
+                    || state.slots[slot].as_ref().is_some_and(|s| s.used == 0)
+                {
                     0.18
                 } else if level.side() > 64 {
                     0.035
@@ -709,16 +694,21 @@ mod tests {
 
     #[test]
     fn picker_and_picture_fit_portrait_surfaces() {
-        assert_eq!(MENU_PAGE_SIZE, 6);
-        assert_eq!(menu_page_hit(-0.76, -0.79), Some(-1));
-        assert_eq!(menu_page_hit(0.76, -0.79), Some(1));
-        assert_eq!(menu_page_hit(0., -0.79), None);
-        for i in 0..thread_core::LEVEL_COUNT {
-            let [x, y] = menu_cell(i);
-            assert_eq!(menu_hit(thread_core::LEVEL_COUNT, x, y), Some(i));
-        }
-        assert_eq!(menu_hit(thread_core::LEVEL_COUNT, 0., 0.), None);
-        assert!(menu_close_hit(0., -0.79));
+        assert_eq!(map_y(4, 4.), MAP_CENTER);
+        assert!(map_y(5, 4.) > MAP_CENTER);
+        assert!(map_y(3, 4.) < MAP_CENTER);
+        assert_eq!(menu_action(Screen::Home, 0., MAP_CENTER), None);
+        assert_eq!(
+            menu_action(Screen::Home, 0., PLAY_Y),
+            Some(MenuAction::Continue)
+        );
+        assert_eq!(
+            menu_action(Screen::Home, 0.75, 0.89),
+            Some(MenuAction::Settings)
+        );
+        assert!((play_pulse(0.) - 1.).abs() < 0.0001);
+        assert!((play_pulse(1.) - 1.05).abs() < 0.0001);
+        assert!((play_pulse(2.) - 1.).abs() < 0.0001);
         assert_eq!(toolbar_hit(0., 0.83, false), None);
         assert_eq!(toolbar_hit(0.76, 0.914, false), Some(2));
         for (x, action) in [(-0.75, 0), (-0.25, 1), (0.25, 3)] {
@@ -886,7 +876,9 @@ mod tests {
             let level = thread_core::builtin_level(index);
             let mut state = State::new(&level);
             let mut animations = Animations::default();
+            let mut solver_state = State::new(&level);
             for cell in thread_core::solve(&level, 1000).unwrap() {
+                solver_state.take(&level, cell).unwrap();
                 let animation = Animation::begin(&mut state, &level, cell)
                     .unwrap_or_else(|| panic!("client rejected level {index}, cell {cell}"));
                 animations.insert(animation, level.slots);
@@ -897,6 +889,7 @@ mod tests {
                     }
                 }
                 assert!(animations.is_none());
+                assert_eq!(state, solver_state, "client cursor or state diverged at {index}");
             }
             assert!(state.won(), "client scheduling failed for level {index}");
             assert!(state.slots.iter().all(Option::is_none));
@@ -922,3 +915,4 @@ mod tests {
         assert_eq!(fast, slow);
     }
 }
+

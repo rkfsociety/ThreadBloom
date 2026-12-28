@@ -267,9 +267,71 @@ def pixels_for(name, palette, side, capacity):
     return colors, [int(c,16) for c in palette]
 
 
+def oklab(rgb):
+    r,g,b = [(v/255/12.92 if v/255 <= .04045 else ((v/255+.055)/1.055)**2.4)
+             for v in ((rgb>>16)&255,(rgb>>8)&255,rgb&255)]
+    l=(.4122214708*r+.5363325363*g+.0514459929*b)**(1/3)
+    m=(.2119034982*r+.6806995451*g+.1073969566*b)**(1/3)
+    s=(.0883024619*r+.2817188376*g+.6299787005*b)**(1/3)
+    return (.2104542553*l+.793617785*m-.0040720468*s,
+            1.9779984951*l-2.428592205*m+.4505937099*s,
+            .0259040371*l+.7827717662*m-.808675766*s)
+
+
+def palette_distance(palette):
+    labs = list(map(oklab, palette))
+    return min(math.dist(a,b) for i,a in enumerate(labs) for b in labs[i+1:])
+
+
+def distinct_palette(palette, seed):
+    # Deterministically separate adjacent shades while minimizing drift from
+    # their original artistic hue. The artwork indices never change.
+    rng = random.Random(seed)
+    original = list(map(oklab,palette))
+    colors = palette[:]
+    labs = original[:]
+    def cost():
+        return (sum(math.dist(a,b)**2 for a,b in zip(labs,original))
+                + 100*sum(max(0,.105-math.dist(a,b))**2
+                          for i,a in enumerate(labs) for b in labs[i+1:]))
+    score = cost()
+    for step in range(16000):
+        i=rng.randrange(len(colors))
+        old=colors[i]; old_lab=labs[i]
+        channels=[(old>>shift)&255 for shift in (16,8,0)]
+        j=rng.randrange(3)
+        channels[j]=min(255,max(0,channels[j]+rng.randint(-18,18)))
+        colors[i]=(channels[0]<<16)|(channels[1]<<8)|channels[2]
+        labs[i]=oklab(colors[i])
+        new=cost()
+        temp=.003*(1-step/16000)**3+.000001
+        if new < score or rng.random() < math.exp(min(0,(score-new)/temp)):
+            score=new
+        else:
+            colors[i]=old; labs[i]=old_lab
+    assert palette_distance(colors) >= .095, palette_distance(colors)
+    return colors
+
+
+def winding_batch(colors, stacks, active, cursor):
+    side = len(stacks)
+    targets=[]; assigned=set()
+    for columns in (range(cursor,side),range(cursor)):
+        for col in columns:
+            if not stacks[col]: continue
+            i=stacks[col][-1]
+            matching=[j for j,spool in enumerate(active) if spool and spool[0]==colors[i]]
+            slot=next((j for j in matching if j not in assigned),None)
+            if slot is not None:
+                targets.append((col,slot)); assigned.add(slot)
+            elif matching:
+                return targets
+        if targets: break
+    return targets
+
+
 def certificate(colors, side, capacity, slots, seed, opening_decoys):
     counts=collections.Counter(colors)
-    opening=set(colors[-side:])
     for attempt in range(150):
         rng=random.Random(seed+attempt)
         stacks=[list(range(x,side*side,side)) for x in range(side)]
@@ -277,18 +339,13 @@ def certificate(colors, side, capacity, slots, seed, opening_decoys):
         remaining={c:n//capacity for c,n in counts.items()}
         order=[]; cursor=0; removed=0
         while removed<len(colors):
-            found=False
-            for offset in range(side):
-                col=(cursor+offset)%side
-                if not stacks[col]: continue
-                i=stacks[col][-1]
-                slot=next((j for j,s in enumerate(active) if s and s[0]==colors[i]),None)
-                if slot is None: continue
-                stacks[col].pop();removed+=1;cursor=(col+1)%side
-                active[slot][1]+=1
-                if active[slot][1]==capacity: active[slot]=None
-                found=True;break
-            if found: continue
+            targets=winding_batch(colors,stacks,active,cursor)
+            if targets:
+                for col,slot in targets:
+                    stacks[col].pop();removed+=1;cursor=(col+1)%side
+                    active[slot][1]+=1
+                    if active[slot][1]==capacity: active[slot]=None
+                continue
             if None not in active: break
             visible=collections.Counter(colors[col[-1]] for col in stacks if col)
             choices=[c for c in visible if remaining.get(c,0)]
@@ -299,9 +356,14 @@ def certificate(colors, side, capacity, slots, seed, opening_decoys):
     raise RuntimeError("No certified rack")
 
 
-def prepare(index):
+def prepare(index, source=None):
     name=NAMES[index];side,cap,slots=CONFIG[index]
-    colors,palette=pixels_for(name,PALETTES[index],side,cap)
+    if source is None:
+        colors,palette=pixels_for(name,PALETTES[index],side,cap)
+    else:
+        colors=[stitch["color"] for stitch in source["stitches"]]
+        palette=source["palette"]
+    palette=distinct_palette(palette,index+451)
     wanted={"medium":2,"hard":4,"nightmare":5}.get(LABELS[index],0)
     order=certificate(colors,side,cap,slots,index*123+17,wanted)
     assert len(order)==side*side//cap
@@ -314,7 +376,7 @@ def prepare(index):
     free=iter(i for i in range(64) if i not in reserved)
     rack=[None]*64; queues=[[] for _ in range(64)]; witness=[]
     queue_cursor=0
-    queue_cells=[i for i in range(64) if i not in reserved][:10]
+    queue_cells=[i for i in (0, 10, 15, 20, 25, 30, 35, 44, 49, 59) if i not in reserved]
     for j,c in enumerate(order):
         if j in reserved_at:
             cell=reserved_at[j]
@@ -357,10 +419,12 @@ def main():
     if args.write:
         import json
         for i,name in enumerate(NAMES):
-            level=prepare(i)
+            source=json.loads((ROOT/"assets/revision-4-levels"/(name+".json")).read_text())
+            level=prepare(i,source)
             (ROOT/"assets/levels"/(name+".json")).write_text(json.dumps(level,separators=(",",":"))+"\n")
             print(name,len(level["stitches"]),flush=True)
 
 
 if __name__=="__main__":
     main()
+

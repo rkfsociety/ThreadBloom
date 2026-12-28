@@ -395,27 +395,48 @@ impl State {
             return self.historical_targets(level, available);
         }
         if level.scan_winding {
-            // Search to the right of the last consumed stitch before wrapping.
-            // A newly exposed stitch in the same column waits for the next pass.
+            // Reserve in one global pass. A busy matching spool ends this
+            // batch rather than skipping its next stitch. Never reserve a
+            // wrapped column in the same batch, keeping commit order stable.
             let side = self.stacks.len();
-            for offset in 0..side {
-                let col = (self.scan_column + offset) % side;
-                let Some(&i) = self.stacks[col].last() else {
-                    continue;
-                };
-                if !self.exposed(level, i) {
-                    continue;
+            let mut targets = Vec::new();
+            let mut assigned = [false; 8];
+            for range in [self.scan_column..side, 0..self.scan_column] {
+                for col in range {
+                    let Some(&i) = self.stacks[col].last() else {
+                        continue;
+                    };
+                    if !self.exposed(level, i) {
+                        continue;
+                    }
+                    let color = level.stitches[i].color;
+                    let matching = |slot: usize, spool: &Option<Spool>| {
+                        available(slot) && spool.as_ref().is_some_and(|p| p.color == color)
+                    };
+                    if let Some(slot) =
+                        self.slots.iter().enumerate().position(|(slot, spool)| {
+                            !assigned[slot] && matching(slot, spool)
+                        })
+                    {
+                        assigned[slot] = true;
+                        targets.push((i, slot));
+                        if !level.parallel_winding {
+                            return targets;
+                        }
+                    } else if self
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .any(|(slot, spool)| matching(slot, spool))
+                    {
+                        return targets;
+                    }
                 }
-                if let Some(slot) = self.slots.iter().enumerate().position(|(slot, spool)| {
-                    available(slot)
-                        && spool
-                            .as_ref()
-                            .is_some_and(|p| p.color == level.stitches[i].color)
-                }) {
-                    return vec![(i, slot)];
+                if !targets.is_empty() {
+                    break;
                 }
             }
-            return Vec::new();
+            return targets;
         }
         let mut targets = Vec::new();
         let mut assigned = vec![false; self.slots.len()];
@@ -1016,6 +1037,27 @@ pub fn builtin_level(index: usize) -> Level {
     serde_json::from_str(source).expect("bundled level")
 }
 
+pub fn revision_four_level(index: usize) -> Level {
+    let source = match index {
+        11 => include_str!("../../../assets/revision-4-levels/orchid.json"),
+        10 => include_str!("../../../assets/revision-4-levels/sailfish.json"),
+        9 => include_str!("../../../assets/revision-4-levels/mushroom.json"),
+        8 => include_str!("../../../assets/revision-4-levels/moonrise.json"),
+        7 => include_str!("../../../assets/revision-4-levels/garden.json"),
+        6 => include_str!("../../../assets/revision-4-levels/koi.json"),
+        5 => include_str!("../../../assets/revision-4-levels/lantern.json"),
+        4 => include_str!("../../../assets/revision-4-levels/harbor.json"),
+        1 => include_str!("../../../assets/revision-4-levels/leaf.json"),
+        3 => include_str!("../../../assets/revision-4-levels/butterfly.json"),
+        2 => include_str!("../../../assets/revision-4-levels/star.json"),
+        _ => include_str!("../../../assets/revision-4-levels/bloom.json"),
+    };
+    let mut level: Level = serde_json::from_str(source).expect("revision four level");
+    // Its scan always scheduled one thread at a time.
+    level.parallel_winding = false;
+    level
+}
+
 pub fn revision_one_level(index: usize) -> Level {
     let source = match index {
         11 => include_str!("../../../assets/revision-1-levels/orchid.json"),
@@ -1200,6 +1242,35 @@ mod tests {
             state.winding_targets(&level, |_| true),
             vec![(above_left, 0)]
         );
+    }
+
+    #[test]
+    fn scan_reserves_parallel_colors_and_preserves_cursor_across_wrap() {
+        let mut level = builtin_level(0);
+        level.obstacles.clear();
+        for stitch in &mut level.stitches {
+            stitch.color = 2;
+            stitch.requires.clear();
+        }
+        let mut state = State::new(&level);
+        let left = *state.stacks[0].last().unwrap();
+        let mid = *state.stacks[3].last().unwrap();
+        let right = *state.stacks[5].last().unwrap();
+        level.stitches[left].color = 0;
+        level.stitches[mid].color = 0;
+        level.stitches[right].color = 1;
+        for (slot, color) in [0, 1].into_iter().enumerate() {
+            state.slots[slot] = Some(Spool {
+                color,
+                used: 0,
+                capacity: 10,
+            });
+        }
+        state.scan_column = 3;
+        assert_eq!(state.wind_round(&level), vec![(mid, 0), (right, 1)]);
+        assert_eq!(state.scan_column, 6);
+        assert_eq!(state.wind_round(&level), vec![(left, 0)]);
+        assert_eq!(state.scan_column, 1);
     }
 
     #[test]
@@ -1582,3 +1653,4 @@ mod tests {
         }
     }
 }
+

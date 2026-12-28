@@ -56,6 +56,13 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
         let uv = (tile + vec2((p.x+1.)*40., (1.-p.y)*48.)) / vec2(1280.,1056.);
         let alpha = textureSampleLevel(ui_font, ui_sampler, uv, 0.).r;
         return vec4(c, alpha);
+    } else if in.kind > 22.5 {
+        // Beveled cube: lit top and recessed side faces.
+        let q = abs(p) - vec2(0.82);
+        let edge = length(max(q, vec2(0.))) + min(max(q.x, q.y), 0.);
+        let shade = select(0.70, 1.13, p.y > 0.);
+        let rim = smoothstep(0.68, 0.95, max(abs(p.x), abs(p.y)));
+        return vec4(c * mix(1., shade, rim), in.color.a * (1.-smoothstep(0.13,0.18,edge)));
     } else if in.kind > 21.5 {
         let q = vec2(p.x+0.05,p.y);
         let tick = select(abs(q.y+0.15+q.x),abs(q.y+0.12-q.x*0.9),q.x > -0.02);
@@ -182,7 +189,7 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
         if d > 1. { discard; }
         let ring = smoothstep(0.71, 0.85, d);
         let grain = 0.06 * cos(atan2(p.y, p.x) * 32.);
-        c = mix(vec3(0.59,0.51,0.46), c*(0.9+grain+0.12*p.y), ring);
+        c = mix(c * (0.35 + 0.10 * p.y), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
         // The small decorative motifs are drawn separately, at their own size.
         c *= 0.955 + 0.02*p.y + 0.02*(1.-dot(p,p)*0.5);

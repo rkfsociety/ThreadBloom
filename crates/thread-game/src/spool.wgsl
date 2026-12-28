@@ -26,11 +26,11 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let cs = cos(spin);
     let sn = sin(spin);
     var position = v.position;
-    if (v.material.x > 0.5 && v.material.x < 1.5) || v.material.x > 2.5 {
-        let radius = (0.30 + 0.34 * sqrt(clamp(v.shape.w,0.,1.))) / 0.64;
+    if (v.material.x > 0.5 && v.material.x < 1.5) || (v.material.x > 2.5 && v.material.x < 3.5) {
+        let radius = select(0., sqrt(0.09 + (0.4096 - 0.09) * clamp(v.shape.w,0.,1.)) / 0.64, v.shape.w > 0.00001);
         position.x *= radius;
         position.z *= radius;
-        position.y = -0.60 + (position.y + 0.60) * clamp(v.shape.w,0.,1.);
+
     }
     let local = vec3(position.x*cs-position.z*sn, position.y, position.x*sn+position.z*cs);
     let normal = vec3(v.normal.x*cs-v.normal.z*sn, v.normal.y, v.normal.x*sn+v.normal.z*cs);
@@ -54,10 +54,13 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     var color = v.tint.rgb;
     if v.material.x > 1.5 && v.material.x < 2.5 {
         color = vec3(0.22,0.13,0.07);
-    } else if v.material.x < 0.5 {
+    } else if v.material.x > 3.5 {
         let phase = radius*44.+v.local.x*9.;
         let grain = cos(phase)*(1.-smoothstep(0.8,3.8,fwidth(phase)));
         color = vec3(0.84,0.65,0.41)*(0.90+0.10*grain);
+    } else if v.material.x < 0.5 {
+        // The spool flanges identify the stitch color even when empty.
+        color = v.tint.rgb * (0.96 + 0.04 * key);
     } else {
         // Helical wraps and fine ply follow the rotating mesh. Filter fibers
         // below a pixel, preserving the broad yarn ridges at rack scale.
@@ -72,3 +75,4 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     }
     return vec4(color * light, v.tint.a);
 }
+

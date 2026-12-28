@@ -45,3 +45,18 @@
 - Keep the CPU board cache equivalent to a full rebuild after winds, undo,
   reset, dependency opening and victory; benchmark CPU and Android wall-clock
   frame pacing separately. Never turn emulator data into physical-device FPS.
+
+
+## Progress map and v0.14 candidate
+
+- Home is the read-only vertical progress map; Play resumes only the first
+  unfinished campaign level. Preserve the system locale and started saves.
+- Keep revision-four assets immutable for existing runs. New campaign data
+  must use the shared global scan, distributed holes, and an OKLab minimum
+  distance of 0.095; certify all 12 witnesses and keep original pixel indices.
+- Empty rigid spools have stitch-colored flanges and a wooden spindle. Yarn
+  grows only during active winding. Availability is shown by cell depth and
+  short light feedback, never by reducing the flange color.
+- Validate Android menu scrolling, the actual winding frames, locked/available
+  cells and queue counters before publishing. Retain the prior signed release
+  until the new APK and digest are verified.

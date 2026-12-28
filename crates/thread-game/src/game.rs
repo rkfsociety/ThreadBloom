@@ -23,7 +23,12 @@ struct Game {
     directory: Option<PathBuf>,
     screen: play::Screen,
     return_screen: play::Screen,
-    menu_page: usize,
+    map_scroll: f32,
+    map_target: f32,
+    map_clock: f32,
+    map_drag: Option<(u64, f64)>,
+    unlock_flash: Vec<f32>,
+    victory_elapsed: f32,
     custom: bool,
     feedback: Option<play::Feedback>,
     transition: f32,
@@ -57,6 +62,7 @@ impl Game {
         );
         let mut animation = Animations::default();
         animation.resume(&state);
+        let map_scroll = progress.current_unfinished().unwrap_or(LEVEL_COUNT - 1) as f32;
         Self {
             level,
             state,
@@ -70,7 +76,12 @@ impl Game {
             directory,
             screen: play::Screen::Home,
             return_screen: play::Screen::Home,
-            menu_page: 0,
+            map_scroll,
+            map_target: map_scroll,
+            map_clock: 0.,
+            map_drag: None,
+            unlock_flash: Vec::new(),
+            victory_elapsed: 0.,
             custom,
             feedback: None,
             transition: 0.,
@@ -128,6 +139,8 @@ impl Game {
             self.progress.actions = self.progress.saved_actions.remove(&index);
         }
         self.feedback = None;
+        self.unlock_flash.clear();
+        self.victory_elapsed = 0.;
         self.transition = 0.65;
         self.level = self.progress.level(index);
         self.custom = false;
@@ -139,8 +152,23 @@ impl Game {
         self.persist();
         self.redraw();
     }
+    fn open_map(&mut self, animate: bool) {
+        self.screen = play::Screen::Home;
+        self.map_target = self.progress.current_unfinished().unwrap_or(LEVEL_COUNT - 1) as f32;
+        self.map_scroll = if animate {
+            self.progress.current as f32
+        } else {
+            self.map_target
+        };
+        self.map_clock = 0.;
+        self.victory_elapsed = 0.;
+        self.map_drag = None;
+        self.redraw();
+    }
     fn reset(&mut self) {
         self.feedback = None;
+        self.unlock_flash.clear();
+        self.victory_elapsed = 0.;
         self.transition = 0.;
         self.state = State::new(&self.level);
         self.history.clear();
@@ -156,6 +184,7 @@ impl Game {
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
             self.feedback = None;
+            self.unlock_flash.clear();
             self.transition = 0.;
             self.state = state;
             self.animation.resume(&self.state);
@@ -178,7 +207,12 @@ impl Game {
         self.screen == play::Screen::Playing && self.animation.is_some()
     }
     fn transient(&self) -> bool {
-        self.screen == play::Screen::Playing && (self.feedback.is_some() || self.transition > 0.)
+        self.screen == play::Screen::Home
+            || (self.screen == play::Screen::Playing
+                && (self.feedback.is_some()
+                    || self.transition > 0.
+                    || self.unlock_flash.iter().any(|&t| t > 0.)
+                    || (self.state.won() && !self.custom)))
     }
     fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
@@ -186,10 +220,14 @@ impl Game {
         }
     }
     fn back(&mut self) {
+        if self.screen == play::Screen::Settings && self.return_screen == play::Screen::Home {
+            self.open_map(false);
+            return;
+        }
         self.screen = match self.screen {
             play::Screen::Playing => play::Screen::Pause,
             play::Screen::Pause => play::Screen::Playing,
-            play::Screen::Levels | play::Screen::Settings => self.return_screen,
+            play::Screen::Settings => self.return_screen,
             play::Screen::Home => play::Screen::Home,
         };
         self.redraw();
@@ -205,37 +243,30 @@ impl Game {
             self.redraw();
             return;
         }
-        if self.screen == Screen::Levels {
-            if play::menu_close_hit(nx, ny) {
-                self.screen = self.return_screen;
-            } else if let Some(delta) = play::menu_page_hit(nx, ny) {
-                self.menu_page = (self.menu_page as i32 + delta)
-                    .clamp(0, ((LEVEL_COUNT - 1) / play::MENU_PAGE_SIZE) as i32)
-                    as usize;
-            } else if let Some(i) = play::menu_hit(play::MENU_PAGE_SIZE, nx, ny) {
-                let index = self.menu_page * play::MENU_PAGE_SIZE + i;
-                if index < LEVEL_COUNT {
-                    self.select_level(index);
-                }
-            }
-            self.redraw();
-            return;
-        }
         if self.screen != Screen::Playing {
             if let Some(action) = play::menu_action(self.screen, nx, ny) {
                 match action {
-                    MenuAction::Continue => self.screen = Screen::Playing,
-                    MenuAction::Levels | MenuAction::Settings => {
-                        self.return_screen = self.screen;
-                        self.screen = if action == MenuAction::Levels {
-                            self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
-                            Screen::Levels
+                    MenuAction::Continue => {
+                        if self.screen == Screen::Home {
+                            if let Some(index) = self.progress.current_unfinished() {
+                                self.select_level(index);
+                            }
                         } else {
-                            Screen::Settings
-                        };
+                            self.screen = Screen::Playing;
+                        }
                     }
-                    MenuAction::Home => self.screen = Screen::Home,
-                    MenuAction::Back => self.screen = self.return_screen,
+                    MenuAction::Settings => {
+                        self.return_screen = self.screen;
+                        self.screen = Screen::Settings;
+                    }
+                    MenuAction::Home => self.open_map(false),
+                    MenuAction::Back => {
+                        if self.return_screen == Screen::Home {
+                            self.open_map(false);
+                        } else {
+                            self.screen = self.return_screen;
+                        }
+                    }
                     MenuAction::Undo => {
                         self.screen = Screen::Playing;
                         self.undo();
@@ -258,16 +289,7 @@ impl Game {
         if self.state.won() {
             if self.animation.is_none() && nx.abs() < 0.55 {
                 if (-0.63..-0.35).contains(&ny) {
-                    if let Some(next) = self.progress.next_level().filter(|_| !self.custom) {
-                        self.select_level(next);
-                    } else {
-                        self.return_screen = Screen::Playing;
-                        self.screen = Screen::Levels;
-                        self.menu_page = self.progress.current / play::MENU_PAGE_SIZE;
-                        self.redraw();
-                    }
-                } else if (-0.92..-0.63).contains(&ny) {
-                    self.reset();
+                    self.open_map(true);
                 }
             }
             return;
@@ -299,6 +321,14 @@ impl Game {
             self.transition = 0.;
             let before = self.state.clone();
             if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
+                self.unlock_flash.resize(self.level.rack.len(), 0.);
+                for (cell, flash) in self.unlock_flash.iter_mut().enumerate() {
+                    if !before.unlocked(&self.level, cell)
+                        && self.state.unlocked(&self.level, cell)
+                    {
+                        *flash = 0.32;
+                    }
+                }
                 self.history.push(before);
                 if !self.custom {
                     self.progress.moves.push(i);
@@ -314,10 +344,24 @@ impl Game {
         }
     }
     fn tick(&mut self, dt: f32) {
+        if self.screen == play::Screen::Home {
+            self.map_clock = (self.map_clock + dt) % 2.;
+            if self.map_drag.is_none() {
+                let delta = self.map_target - self.map_scroll;
+                self.map_scroll += delta * (dt * 9.).min(1.);
+                if delta.abs() < 0.001 {
+                    self.map_scroll = self.map_target;
+                }
+            }
+            return;
+        }
         if self.screen != play::Screen::Playing {
             return;
         }
         self.save_elapsed += dt;
+        for flash in &mut self.unlock_flash {
+            *flash = (*flash - dt).max(0.);
+        }
         self.transition = (self.transition - dt).max(0.);
         if let Some(feedback) = &mut self.feedback {
             if !feedback.advance(dt) {
@@ -327,6 +371,12 @@ impl Game {
         let Some(gpu) = &self.gpu else { return };
         let aspect = gpu.config.width as f32 / gpu.config.height as f32;
         if self.animation.is_none() {
+            if self.state.won() && !self.custom {
+                self.victory_elapsed += dt;
+                if self.victory_elapsed >= 4. {
+                    self.open_map(true);
+                }
+            }
             return;
         }
         let events = self
@@ -434,7 +484,9 @@ impl App {
                 russian: self.game.russian,
                 screen: self.game.screen,
                 progress: &self.game.progress,
-                menu_page: self.game.menu_page,
+                map_scroll: self.game.map_scroll,
+                map_clock: self.game.map_clock,
+                unlock_flash: &self.game.unlock_flash,
                 feedback: self.game.feedback,
                 transition: self.game.transition,
                 celebration,
@@ -471,12 +523,30 @@ impl App {
             match motion.action() {
                 MotionAction::Down | MotionAction::PointerDown => {
                     let p = motion.pointer_at_index(motion.pointer_index());
+                    if self.game.screen == play::Screen::Home
+                        && self.game.map_drag.is_none()
+                        && matches!(motion.action(), MotionAction::Down)
+                    {
+                        if let Some(gpu) = &self.game.gpu {
+                            let y = 1. - 2. * p.y() / gpu.config.height as f32;
+                            if (-0.62..0.74).contains(&y) {
+                                self.game.map_drag = Some((p.pointer_id() as u64, p.y() as f64));
+                            }
+                        }
+                    }
                     self.game
                         .taps
                         .start(p.pointer_id() as u64, [p.x() as f64, p.y() as f64]);
                 }
                 MotionAction::Up | MotionAction::PointerUp => {
                     let p = motion.pointer_at_index(motion.pointer_index());
+                    if self
+                        .game
+                        .map_drag
+                        .is_some_and(|(id, _)| id == p.pointer_id() as u64)
+                    {
+                        self.game.map_drag = None;
+                    }
                     if let Some(pos) = self.game.taps.end(
                         p.pointer_id() as u64,
                         [p.x() as f64, p.y() as f64],
@@ -487,6 +557,19 @@ impl App {
                 }
                 MotionAction::Move => {
                     for p in motion.pointers() {
+                        if let Some((id, previous)) = self.game.map_drag {
+                            if id == p.pointer_id() as u64 {
+                                if let Some(gpu) = &self.game.gpu {
+                                    let delta = (p.y() as f64 - previous) as f32 * 2.
+                                        / gpu.config.height as f32
+                                        / play::MAP_SPACING;
+                                    self.game.map_scroll = (self.game.map_scroll + delta)
+                                        .clamp(0., (LEVEL_COUNT - 1) as f32);
+                                    self.game.map_target = self.game.map_scroll;
+                                    self.game.map_drag = Some((id, p.y() as f64));
+                                }
+                            }
+                        }
                         self.game.taps.moved(
                             p.pointer_id() as u64,
                             [p.x() as f64, p.y() as f64],
@@ -499,6 +582,7 @@ impl App {
                         self.game.taps.cancel(p.pointer_id() as u64);
                     }
                     self.game.taps.clear();
+                    self.game.map_drag = None;
                 }
                 _ => return InputStatus::Unhandled,
             }
@@ -523,8 +607,12 @@ pub fn run(android_app: android_activity::AndroidApp) {
     let mut active = false;
     let mut destroyed = false;
     let wake = android_app.create_waker();
-    let frame_interval = Duration::from_secs_f64(1. / 60.);
     while !destroyed {
+        let frame_interval = Duration::from_secs_f64(if app.game.screen == play::Screen::Home {
+            1. / 30.
+        } else {
+            1. / 60.
+        });
         let dirty = app
             .game
             .gpu
@@ -643,7 +731,12 @@ mod tests {
             directory: None,
             screen: play::Screen::Home,
             return_screen: play::Screen::Home,
-            menu_page: 0,
+            map_scroll: 0.,
+            map_target: 0.,
+            map_clock: 0.,
+            map_drag: None,
+            unlock_flash: Vec::new(),
+            victory_elapsed: 0.,
             custom: false,
             feedback: None,
             transition: 0.,
@@ -704,3 +797,4 @@ mod tests {
         assert_eq!(game.progress.current, before);
     }
 }
+

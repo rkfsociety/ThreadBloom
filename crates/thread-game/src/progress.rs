@@ -51,6 +51,7 @@ pub struct Progress {
     pub revision_one: BTreeSet<usize>,
     pub revision_two: BTreeSet<usize>,
     pub revision_three: BTreeSet<usize>,
+    pub revision_four: BTreeSet<usize>,
     pub layout_revision: u32,
     /// Ordered input and completed winding events for concurrent runs.
     pub actions: Option<Vec<Action>>,
@@ -66,8 +67,10 @@ impl Progress {
             2
         } else if self.revision_three.contains(&index) {
             3
-        } else {
+        } else if self.revision_four.contains(&index) {
             4
+        } else {
+            5
         }
     }
     pub fn level(&self, index: usize) -> Level {
@@ -76,12 +79,16 @@ impl Progress {
             1 => thread_core::revision_one_level(index),
             2 => thread_core::revision_two_level(index),
             3 => thread_core::revision_three_level(index),
+            4 => thread_core::revision_four_level(index),
             _ => thread_core::builtin_level(index),
         }
     }
     pub fn complete(&mut self) {
         self.completed.insert(self.current);
         self.unlocked = self.unlocked.max((self.current + 2).min(LEVEL_COUNT));
+    }
+    pub fn current_unfinished(&self) -> Option<usize> {
+        (0..LEVEL_COUNT).find(|i| !self.completed.contains(i))
     }
     pub fn next_level(&self) -> Option<usize> {
         let next = self.current + 1;
@@ -103,7 +110,8 @@ impl Default for Progress {
             revision_one: BTreeSet::new(),
             revision_two: BTreeSet::new(),
             revision_three: BTreeSet::new(),
-            layout_revision: 4,
+            revision_four: BTreeSet::new(),
+            layout_revision: 5,
             actions: None,
             saved_actions: BTreeMap::new(),
         }
@@ -267,7 +275,20 @@ pub fn load(directory: &Option<PathBuf>) -> Progress {
                 .then_some(i)
             }));
     }
-    progress.layout_revision = 4;
+    if !old_layout && progress.layout_revision == 4 {
+        if !progress.moves.is_empty() && progress.level_revision(progress.current) == 5 {
+            progress.revision_four.insert(progress.current);
+        }
+        let started: Vec<_> = progress
+            .saved_moves
+            .iter()
+            .filter_map(|(&i, moves)| {
+                (!moves.is_empty() && progress.level_revision(i) == 5).then_some(i)
+            })
+            .collect();
+        progress.revision_four.extend(started);
+    }
+    progress.layout_revision = 5;
     progress.unlocked = progress.unlocked.clamp(1, LEVEL_COUNT);
     progress.current = progress.current.min(progress.unlocked - 1);
     if legacy {
@@ -380,6 +401,7 @@ mod tests {
                 revision_one: BTreeSet::new(),
                 revision_two: BTreeSet::new(),
                 revision_three: BTreeSet::new(),
+                revision_four: BTreeSet::new(),
                 layout_revision: 1,
                 actions: None,
                 saved_actions: BTreeMap::new(),
@@ -466,3 +488,4 @@ mod tests {
         assert!(replay(&level, &[usize::MAX]).is_none());
     }
 }
+
