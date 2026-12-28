@@ -14,7 +14,7 @@
 - Work directly on main without force-pushing or overwriting unrelated changes. Never create pull requests or temporary branches unless the user explicitly requests them. Validate before publication; do not strip the previous release on failure.
 
 - Current campaign winding scans the exposed bottom row from left to right, skipping unsuitable colors and respecting dependencies, one target per eligible slot per round. Use the same target selector in the solver and client; preserve historical tap-only replay and immutable older layouts.
-- Keep the white/pastel game surface, soft cotton stitches, identical rigid spool geometry/material/physical scale in rack, flight and slots, and a single compact gameplay menu. No board markers, hint labels, slot counts or rack dashes. Only queued holes show a small remaining count.
+- Keep the burgundy textile, carved wood and linen surface, soft cotton stitches, identical rigid spool geometry/material/physical scale in rack, flight and slots, and a single compact gameplay menu. No board markers, hint labels, slot counts or rack dashes. Only queued holes show a small remaining count.
 - A visual change requires Android screenshots at portrait sizes and a sequence of actual flight/winding frames. Green tests alone do not certify visual quality. Do not expand the campaign without an explicit request.
 
 ## Current campaign and presentation
@@ -26,9 +26,9 @@
   Regenerate with Pillow using --write, then regenerate level previews and
   validate every witness. Preserve revision-three layouts for existing saves.
 - Cold starts open Home. Keep the current screen and game state on Android
-  pause/resume. Home, levels, settings and pause share the antialiased Noto Sans
+  pause/resume. Settings and pause use the antialiased Noto Sans
   atlas. Keep its SIL Open Font License with the Android package.
-- Inspect actual Android home, gameplay, level picker and winding frames from
+- Inspect actual Android home, gameplay, fixed level display and winding frames from
   the smoke artifact. Record device and emulator evidence separately.
 
 ## Material, locale and frame pacing
@@ -36,9 +36,7 @@
 - Treat palettes as game data. Apply presentation-only chroma/lighting, never
   blanch locked yarn, and keep the wooden rim, cotton wraps and spool scale
   identical between rack, flight, active slot and retirement.
-- Use original procedural textile/hoop/sprig/wave/moon motifs; do not copy
-  commercial game assets. The thumbnail atlas must come from the corresponding
-  current or immutable saved level; regenerate with scripts/prepare_previews.py.
+- Keep the art provenance and atlas layout documented in ARCHITECTURE.md. The offline preview fixtures are development-only.
 - Resolve System language from Android configuration (RU, otherwise EN).
   Persist the explicit System/Russian/English preference independently of the
   resolved UI language; preserve the old boolean on migration.
@@ -47,17 +45,17 @@
   frame pacing separately. Never turn emulator data into physical-device FPS.
 
 
-## Progress map and v0.14 candidate
+## ThreadBloom v0.15.0
 
-- Home is the read-only vertical progress map; Play resumes only the first
+- Home shows only a large current tile and at most one locked successor above it. No scrolling or tile selection. Pulse Play to resume the first
   unfinished campaign level. Preserve the system locale and started saves.
 - Keep revision-four assets immutable for existing runs. New campaign data
   must use the shared global scan, distributed holes, and an OKLab minimum
   distance of 0.095; certify all 12 witnesses and keep original pixel indices.
 - Empty rigid spools have stitch-colored flanges and a wooden spindle. Yarn
   grows only during active winding. Availability is shown by cell depth and
-  short light feedback, never by reducing the flange color.
-- Validate Android menu scrolling, the actual winding frames, locked/available
+  light or dark sockets. No tap highlight. Keep equal cell and spool sizes across queues, rack and active slots.
+- Keep Android free of custom picture loading. Validate fixed Home and square canvas on 720×1600 Android screenshots, the actual winding frames, locked/available
   cells and queue counters before publishing. Retain the prior signed release
   until the new APK and digest are verified.
 

@@ -5,7 +5,7 @@ Tap an available spool to move it to a free slot. Spools wind in parallel from
 the bottom of the picture. Each pixel is one thread, and the column drops
 after each thread. A full spool leaves its slot. Emptying a rack cell unlocks
 its orthogonal neighbors. A cell can hold a queue of spools, with its remaining
-count shown beside it. Undo and reset are available from the toolbar.
+count shown beside it. Undo and reset are available from the pause menu.
 
 The campaign contains 12 manually selected pictures with several pastel themes.
 New levels use equal-capacity spools of at least 30 threads and 5–8 slots.
@@ -13,22 +13,13 @@ Short pictures contain 2,304–4,096 threads and 64–72 spools. Larger
 pictures contain 16,384 threads and 128 spools. The campaign moves through
 easy, medium, hard and nightmare pictures before returning to easy ones.
 Dense boards use a texture-backed WGSL renderer with screen-size filtering.
-The level picker preserves progress per level. Existing started runs retain
-their previous layouts. Imports are session-only.
+Home shows the first unfinished level and its successor. Play resumes the saved run. Existing started runs retain their previous layouts.
 
 ## Install
 
 Download [ThreadBloom.apk from the latest release](https://github.com/rkfsociety/ThreadBloom/releases/latest/download/ThreadBloom.apk).
 Production releases use the persistent Android signing key. Uninstalling the
 app removes local progress.
-
-## Custom pictures
-
-Long-press the launcher icon and choose **Import level** on a launcher that
-supports app shortcuts. Select a JSON file in the system picker. Imports are
-limited to 16 MiB, 16,384 pixels, six colors, 16 gates and 16 prerequisites per
-stitch or gate. The solver must find a solution within 4,096 expanded states.
-Use `thread-tools solve FILE` to verify a level before importing it.
 
 ## Develop
 
@@ -79,7 +70,7 @@ artwork boundaries, draws picture-specific details, balances colors to whole
 spools and constructs a verified rack order. Neither script runs in the game. Original
 illustrations and their source generator are in `crates/thread-tools/src/original.rs`.
 After changing campaign art, run `python scripts/prepare_previews.py` to refresh
-the compact level-picker previews.
+the offline preview fixtures.
 Code and original level data use the MIT license.
 
 See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md).

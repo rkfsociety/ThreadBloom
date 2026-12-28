@@ -1,5 +1,3 @@
 <resources>
     <color name="launcher_background">#132E39</color>
-    <string name="import_level">Import level</string>
-    <string name="import_error">Cannot open or solve this level.</string>
 </resources>

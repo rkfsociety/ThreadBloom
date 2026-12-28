@@ -47,10 +47,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) russian: bool,
     pub(crate) screen: play::Screen,
     pub(crate) progress: &'a progress::Progress,
-    pub(crate) map_scroll: f32,
     pub(crate) map_clock: f32,
     pub(crate) unlock_flash: &'a [f32],
-    pub(crate) feedback: Option<play::Feedback>,
     pub(crate) transition: f32,
     pub(crate) completion: Option<bool>,
     pub(crate) celebration: Option<f32>,
@@ -220,42 +218,31 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let preview_atlas = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Campaign thumbnail atlas"),
+        let art_atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ThreadBloom materials and lettering"),
             size: wgpu::Extent3d {
-                width: 192,
-                height: 144,
+                width: 1792,
+                height: 1600,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let mut pixels = vec![0u8; 192 * 144 * 4];
-        for (i, preview) in previews().iter().enumerate() {
-            for (j, &c) in preview.colors.iter().enumerate() {
-                let x = i % 4 * 48 + j % 48;
-                let y = i / 4 * 48 + j / 48;
-                let offset = (y * 192 + x) * 4;
-                for (k, channel) in art_rgb(c).iter().enumerate() {
-                    pixels[offset + k] = (channel * 255.).round() as u8;
-                }
-            }
-        }
         queue.write_texture(
-            preview_atlas.as_image_copy(),
-            &pixels,
+            art_atlas.as_image_copy(),
+            include_bytes!("../../../assets/bloom.bgra"),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(192 * 4),
-                rows_per_image: Some(144),
+                bytes_per_row: Some(1792 * 4),
+                rows_per_image: Some(1600),
             },
             wgpu::Extent3d {
-                width: 192,
-                height: 144,
+                width: 1792,
+                height: 1600,
                 depth_or_array_layers: 1,
             },
         );
@@ -276,7 +263,7 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(
-                        &preview_atlas.create_view(&Default::default()),
+                        &art_atlas.create_view(&Default::default()),
                     ),
                 },
             ],
@@ -365,6 +352,31 @@ impl Gpu {
         play::layout(self.config.width as f32 / self.config.height as f32)
     }
     /// Draw centered, antialiased glyphs at a physical scale.
+    fn digits(
+        instances: &mut Vec<Instance>,
+        text: &str,
+        center: [f32; 2],
+        height: f32,
+        aspect: f32,
+        dark: bool,
+    ) {
+        let step = height * 0.84 / aspect;
+        for (i, digit) in text.bytes().enumerate() {
+            instances.push(Instance {
+                position: [
+                    center[0] + (i as f32 + 0.5 - text.len() as f32 * 0.5) * step,
+                    center[1],
+                ],
+                color: [1.; 4],
+                shape: [
+                    if dark { 28. } else { 27. },
+                    height * 176. / 240. / aspect,
+                    height,
+                    (digit - b'0') as f32,
+                ],
+            });
+        }
+    }
     fn label(
         &self,
         instances: &mut Vec<Instance>,
@@ -435,10 +447,8 @@ impl Gpu {
             russian,
             screen,
             progress,
-            map_scroll,
             map_clock,
             unlock_flash,
-            feedback,
             transition,
             completion,
             celebration,
@@ -453,27 +463,15 @@ impl Gpu {
         let mut board_index = None;
         self.spool_scratch.clear();
         if screen == play::Screen::Playing {
-            Self::backdrop(
-                &mut instances,
-                &level.theme,
-                self.config.width as f32 / self.config.height as f32,
-                false,
-            );
-            // A thin fabric edge and diffuse shadow, not a heavy wooden frame.
             instances.push(Instance {
-                position: [center[0], center[1] - 0.012],
-                color: [0.55, 0.48, 0.44, 0.12],
-                shape: [6., size[0] * 1.025, size[1] * 1.025, 0.],
-            });
-            instances.push(Instance {
-                position: center,
-                color: [0.59, 0.43, 0.30, 1.],
-                shape: [19., size[0] * 1.018, size[1] * 1.018, 0.],
-            });
-            instances.push(Instance {
-                position: center,
-                color: [0.93, 0.87, 0.78, 1.],
-                shape: [0., size[0], size[1], 0.],
+                position: [0.; 2],
+                color: [
+                    size[0],
+                    play::cell(level)[0] * level.slots as f32 * 0.5 + 0.014,
+                    0.,
+                    1.,
+                ],
+                shape: [24., 1., 1., 0.],
             });
             // All picture sizes use one textured quad. The control row preserves
             // per-column gravity and winding without thousands of GPU instances.
@@ -505,24 +503,16 @@ impl Gpu {
             let scale = play::spool_scale(level, aspect);
             for i in 0..level.rack.len() {
                 let queued = level.rack_count(i) > 1;
-                if queued && state.extracted[i] >= level.rack_count(i) {
-                    continue;
-                }
                 let position = play::rack(level, i);
                 let unlocked = state.unlocked(level, i);
                 instances.push(Instance {
                     position,
-                    color: if let Some(f) = feedback.filter(|f| f.cell == i) {
-                        match f.reason {
-                            play::Rejection::Locked => [0.95, 0.82, 0.82, 1.],
-                            play::Rejection::Full => [0.97, 0.73, 0.72, 1.],
-                        }
-                    } else if unlocked {
-                        [0.98, 0.96, 0.93, 1.]
+                    color: if unlocked {
+                        [1., 0.63, 0.38, 1.]
                     } else {
-                        [0.62, 0.56, 0.53, 1.]
+                        [0.125, 0.054, 0.038, 1.]
                     },
-                    shape: [if unlocked { 6. } else { 7. }, dx * 0.465, dy * 0.45, 0.],
+                    shape: play::socket(level),
                 });
                 if let Some(&flash) = unlock_flash.get(i).filter(|&&t| t > 0.) {
                     instances.push(Instance {
@@ -531,46 +521,30 @@ impl Gpu {
                         shape: [6., dx * 0.465, dy * 0.45, 0.],
                     });
                 }
-                if queued {
+                if queued && state.extracted[i] < level.rack_count(i) {
                     instances.push(Instance {
-                        position: [position[0], position[1] - dy * 0.10],
-                        color: if unlocked {
-                            [0.81, 0.72, 0.65, 1.]
-                        } else {
-                            [0.48, 0.41, 0.39, 1.]
-                        },
-                        shape: [
-                            10.,
-                            (dx * 0.43).min(dy * 0.43 / aspect),
-                            (dy * 0.43).min(dx * aspect * 0.43),
-                            0.,
-                        ],
+                        position,
+                        color: [0.95, 0.68, 0.4, 1.],
+                        shape: [10., dy * 0.49 / aspect, dy * 0.49, 0.],
                     });
                 }
                 let Some(id) = level.rack_color(i, state.extracted[i]) else {
                     continue;
                 };
-                if queued {
-                    let remaining = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-                        [level.rack_count(i) - state.extracted[i]];
-                    let height = (dy * 0.11).min(dx * aspect * 0.13);
-                    self.label(
-                        &mut instances,
-                        remaining,
-                        [position[0] + dx * 0.30, position[1] + dy * 0.28],
-                        height,
-                        aspect,
-                    );
-                }
                 instances.push(Instance {
                     position: [
                         position[0] + scale * 0.08 / aspect,
                         position[1] - scale * 0.72,
                     ],
-                    color: [0.30, 0.23, 0.20, if unlocked { 0.38 } else { 0.20 }],
-                    shape: [2., scale * 1.12 / aspect, scale * 0.55, 0.],
+                    color: [0.027, 0.006, 0.002, 0.79],
+                    shape: [2., scale * 1.19 / aspect, scale * 0.65, 0.],
                 });
-                let color = art_rgb(level.palette[id as usize]);
+                let mut color = art_rgb(level.palette[id as usize]);
+                if !unlocked {
+                    for channel in &mut color[..3] {
+                        *channel *= 0.58;
+                    }
+                }
                 self.spool_scratch.push(Instance {
                     position,
                     color,
@@ -581,13 +555,8 @@ impl Gpu {
                 let mut position = play::slot(level, i);
                 instances.push(Instance {
                     position,
-                    color: [0.73, 0.61, 0.51, 1.],
-                    shape: [7., scale * 1.10 / aspect, scale * 1.05, 0.],
-                });
-                instances.push(Instance {
-                    position,
-                    color: [0.90, 0.83, 0.74, 1.],
-                    shape: [7., scale * 0.98 / aspect, scale * 0.93, 0.],
+                    color: [0.65, 0.32, 0.17, 1.],
+                    shape: play::socket(level),
                 });
                 let Some(spool) = spool else { continue };
                 let mut fill = spool.used as f32;
@@ -686,110 +655,61 @@ impl Gpu {
         }
         use play::{MenuAction, Screen};
         if screen != Screen::Playing {
-            Self::backdrop(&mut instances, "dawn", aspect, true);
+            if screen != Screen::Home {
+                Self::backdrop(&mut instances, "dawn", aspect, true);
+            }
             match screen {
                 Screen::Home => {
                     let current = progress.current_unfinished();
-                    self.label(
-                        &mut instances,
-                        "ThreadBloom",
-                        [-0.20, 0.87],
-                        0.046_f32.min(aspect * 0.12),
-                        aspect,
-                    );
-                    instances.push(Instance {
-                        position: [0.75, 0.89],
-                        color: [0.98, 0.95, 0.91, 1.],
-                        shape: [6., 0.225, 0.076, 0.],
-                    });
-                    self.label(
-                        &mut instances,
-                        if russian {
-                            "Настройки"
-                        } else {
-                            "Settings"
-                        },
-                        [0.75, 0.89],
-                        0.022_f32.min(aspect * 0.055),
-                        aspect,
-                    );
-                    instances.push(Instance {
-                        position: [0., 0.045],
-                        color: [0.72, 0.59, 0.57, 0.80],
-                        shape: [6., 0.014 / aspect, 0.665, 0.],
-                    });
-                    let r = 0.105_f32.min(aspect * 0.30);
-                    for i in 0..LEVEL_COUNT {
-                        let y = play::map_y(i, map_scroll);
-                        if !(-0.49..0.64).contains(&y) {
-                            continue;
-                        }
-                        let done = progress.completed.contains(&i);
-                        let active = current == Some(i);
-                        let tint = if done {
-                            [0.57, 0.75, 0.56, 1.]
-                        } else if active {
-                            [0.92, 0.64, 0.58, 1.]
-                        } else {
-                            [0.79, 0.76, 0.76, 1.]
-                        };
-                        instances.push(Instance {
-                            position: [0., y - 0.012],
-                            color: [0.30, 0.22, 0.20, 0.23],
-                            shape: [2., r * 1.3 / aspect, r * 0.65, 0.],
-                        });
-                        instances.push(Instance {
-                            position: [0., y],
-                            color: tint,
-                            shape: [23., r / aspect, r, 0.],
-                        });
-                        self.label(
-                            &mut instances,
-                            &format!("{}", i + 1),
-                            [0., y - 0.012],
-                            0.044,
-                            aspect,
-                        );
-                        if done {
-                            instances.push(Instance {
-                                position: [r * 1.25 / aspect, y + 0.048],
-                                color: [0.18, 0.42, 0.22, 1.],
-                                shape: [22., 0.035 / aspect, 0.035, 0.],
-                            });
-                        }
-                    }
+                    let n = current.unwrap_or(LEVEL_COUNT - 1) + 1;
                     let pulse = play::play_pulse(map_clock);
                     instances.push(Instance {
-                        position: [0., play::PLAY_Y - 0.012],
-                        color: [0.42, 0.29, 0.26, 0.22],
-                        shape: [6., 0.70 * pulse, 0.10 * pulse, 0.],
+                        position: [0.; 2],
+                        color: [pulse, if n < LEVEL_COUNT { 1. } else { 0. }, 0., 1.],
+                        shape: [26., 1., 1., 0.],
                     });
-                    instances.push(Instance {
-                        position: [0., play::PLAY_Y],
-                        color: if current.is_some() {
-                            [0.82, 0.50, 0.48, 1.]
-                        } else {
-                            [0.76, 0.75, 0.70, 1.]
-                        },
-                        shape: [6., 0.70 * pulse, 0.095 * pulse, 0.],
-                    });
-                    self.label(
+                    Self::digits(
                         &mut instances,
-                        if current.is_none() {
+                        &n.to_string(),
+                        [0., 0.083],
+                        if n >= 10 { 0.134 } else { 0.187 },
+                        aspect,
+                        false,
+                    );
+                    if n < LEVEL_COUNT {
+                        Self::digits(
+                            &mut instances,
+                            &(n + 1).to_string(),
+                            [0., 0.486],
+                            0.074,
+                            aspect,
+                            true,
+                        );
+                    }
+                    if current.is_some() {
+                        instances.push(Instance {
+                            position: [0.168 * pulse, play::PLAY_Y],
+                            color: [1.; 4],
+                            shape: [
+                                27.,
+                                0.35 * pulse,
+                                0.114 * pulse,
+                                if russian { 10. } else { 11. },
+                            ],
+                        });
+                    } else {
+                        self.label(
+                            &mut instances,
                             if russian {
                                 "Все уровни пройдены"
                             } else {
                                 "All levels completed"
-                            }
-                        } else if russian {
-                            "Играть"
-                        } else {
-                            "Play"
-                        },
-                        [0., play::PLAY_Y],
-                        0.045 * pulse,
-                        aspect,
-                    );
+                            },
+                            [0., -0.25],
+                            0.033,
+                            aspect,
+                        );
+                    }
                 }
                 Screen::Pause => self.label(
                     &mut instances,
@@ -884,23 +804,29 @@ impl Gpu {
                 });
             }
         }
-        if screen == Screen::Playing && completion.is_none() && !lost {
-            let x = 0.76;
-            instances.push(Instance {
-                position: [x, 0.914],
-                color: [0.91, 0.81, 0.79, 1.],
-                shape: [6., 0.145, 0.050, 0.],
-            });
-            for y in [0.898, 0.914, 0.930] {
-                instances.push(Instance {
-                    position: [x, y],
-                    color: [0.30, 0.24, 0.22, 1.],
-                    shape: [6., 0.068, 0.003, 0.],
-                });
-            }
-        }
         let spool_start = instances.len() as u32;
         instances.append(&mut self.spool_scratch);
+        // Counters sit above the full-size mesh, including on partly drained queues.
+        let badge_start = instances.len() as u32;
+        if badge_start > spool_start {
+            let [dx, dy] = play::cell(level);
+            for (i, &depth) in state.extracted.iter().enumerate() {
+                if level.rack_count(i) > 1 && depth < level.rack_count(i) {
+                    let position = play::rack(level, i);
+
+                    let remaining = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+                        [level.rack_count(i) - state.extracted[i]];
+                    let badge = [position[0] + dx * 0.32, position[1] + dy * 0.33];
+                    let r = dy * 0.204;
+                    instances.push(Instance {
+                        position: badge,
+                        color: [1., 0.77, 0.45, 1.],
+                        shape: [25., r / aspect, r, 0.],
+                    });
+                    Self::digits(&mut instances, remaining, badge, r * 1.15, aspect, false);
+                }
+            }
+        }
         let Some(surface) = &self.surface else {
             std::mem::swap(&mut instances, &mut self.frame_instances);
             return;
@@ -962,7 +888,7 @@ impl Gpu {
                 pass.draw(0..6, 0..spool_start);
             }
         }
-        if spool_start < instances.len() as u32 {
+        if spool_start < badge_start {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Spools"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -993,7 +919,25 @@ impl Gpu {
             } else {
                 &self.spools.detailed
             };
-            pass.draw_indexed(range.clone(), 0, spool_start..instances.len() as u32);
+            pass.draw_indexed(range.clone(), 0, spool_start..badge_start);
+        }
+        if badge_start < instances.len() as u32 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Queue counters"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.font_bindings, &[]);
+            pass.set_vertex_buffer(0, self.instances.slice(..));
+            pass.draw(0..6, badge_start..instances.len() as u32);
         }
         self.queue.submit(Some(encoder.finish()));
         frame.present();
@@ -1001,18 +945,6 @@ impl Gpu {
         std::mem::swap(&mut instances, &mut self.frame_instances);
     }
 }
-#[derive(serde::Deserialize)]
-struct Preview {
-    colors: Vec<u32>,
-}
-fn previews() -> &'static [Preview] {
-    static PREVIEWS: std::sync::OnceLock<Vec<Preview>> = std::sync::OnceLock::new();
-    PREVIEWS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../assets/level-previews.json"))
-            .expect("bundled level previews")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

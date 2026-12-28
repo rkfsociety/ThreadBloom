@@ -23,6 +23,9 @@ struct Vertex {
     let side = i32(v.side);
     let grid = clamp(v.uv, vec2(0.), vec2(0.999999)) * v.side;
     let footprint = max(fwidth(grid.x), fwidth(grid.y))*2.;
+    let edge = abs(v.uv*2.-1.)-vec2(0.89);
+    let rim = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);
+    if rim>0.11 {discard;}
     let x = min(i32(grid.x), side-1);
     let control = textureLoad(board, vec2(x,128), 0);
     let cell = vec2(grid.x, grid.y + control.r);
@@ -39,15 +42,18 @@ struct Vertex {
     // The local fibers have a matte diffuse response, not white bead highlights.
     let a = vec2((p.x+p.y)*0.7071,(p.x-p.y)*0.7071);
     let b = vec2(a.y,a.x);
-    let da = abs(a.y)*1.9 + max(abs(a.x)-0.80,0.)*1.8;
-    let db = abs(b.y)*1.9 + max(abs(b.x)-0.80,0.)*1.8;
+    let da = length(vec2(a.y*1.98,max(abs(a.x)-0.79,0.)*1.68));
+    let db = length(vec2(b.y*1.98,max(abs(b.x)-0.79,0.)*1.68));
     let ta = 1.-smoothstep(0.72,1.0,da);
     let tb = 1.-smoothstep(0.72,1.0,db);
     let relief = 1.-smoothstep(0.30,1.15,footprint);
-    let lower = 0.69 + 0.23*max(0.,1.-db*db);
-    let upper = 0.76 + 0.30*max(0.,1.-da*da) - 0.09*a.y;
+    let lower = 0.36 + 0.81*max(0.,1.-db*db);
+    let upper = 0.39 + 0.86*max(0.,1.-da*da) - 0.09*a.y;
     let detail = 1.-smoothstep(0.12,0.65,footprint);
     let fibers = detail*(0.065*cos(a.x*38.+a.y*10.) + 0.035*cos(a.x*67.-a.y*17.));
-    let braid = mix(mix(0.62,lower,tb),upper+fibers,ta);
-    return vec4(texel.rgb*mix(0.99,braid,relief),1.);
+    let braid = mix(mix(0.31,lower,tb),upper+fibers,ta);
+    let sheen = mix(tb*0.7*max(0.,1.-abs(b.y+0.13)*3.),
+                    max(0.,1.-abs(a.y+0.14)*3.),ta);
+    let inset = 1.-0.44*smoothstep(0.063,0.115,rim);
+    return vec4(inset*texel.rgb*mix(1.,braid,relief)+vec3(0.16,0.13,0.10)*sheen*relief,1.);
 }

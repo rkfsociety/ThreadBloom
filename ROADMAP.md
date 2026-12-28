@@ -98,7 +98,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Add Alpine Moon, Forest Toadstool, Sailfish and Orchid, generated from original procedural art in thread-tools. Each bundled rack is replayed by the core solver in workspace tests.
 - [x] Add paginated level selection and per-level progress indicators. Existing runs remain available for replay.
-- [ ] Inspect the new campaign and picker on Android screenshots and playtest difficulty progression.
+- [ ] Inspect the new campaign on Android screenshots and playtest difficulty progression.
 - [x] Run 100 seeded generated levels through validation, the solver and forced-winding replay. Android x86_64 check and Clippy pass.
 - [ ] Verify physical-device behavior.
 
@@ -134,7 +134,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Place at least two waiting opening choices on medium levels, four on hard levels and five on the nightmare level. A test verifies the nightmare opening can jam and every level has a winning path.
 - [x] Add the CLI profile command, bounded search memory, compact picker previews and editor support for 96×96 and 128×128 pictures.
 - [x] Refine lathed spool rims, yarn shading, queue openings and stitch filtering.
-- [ ] Verify signed APK import, 128×128 screenshots and emulator memory in the release workflow.
+- [ ] Verify bundled 128×128 screenshots and emulator memory in the release workflow.
 - [ ] Measure sustained frame pacing, thermal behavior and subjective difficulty on physical devices.
 
 ## 13. Dense board rendering
@@ -244,3 +244,14 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Check each packaged native library's ELF machine, load alignment and
   ZIP alignment before publishing. Retain the production signing key.
 - [ ] Confirm installation and gameplay on the reporting device.
+
+## v0.15.0 — embroidery presentation
+
+- [x] Replace map browsing with a fixed current level, optional successor,
+  settings and localized pulsing Play. Preserve saved layouts and the campaign.
+- [x] Use textile and wood plates, raised cross stitches, empty wooden spindles,
+  matching sockets and full-size queue spools with foreground counters.
+- [x] Remove Android file import and preserve the development web editor.
+- [x] Inspect offscreen wgpu output at 720×1600 including the last level.
+  Exercise fixed Home, RU/EN and gameplay at that size in Android smoke.
+- [ ] Verify sustained frame pacing and touch comfort on physical hardware.

@@ -3,18 +3,22 @@ use thread_core::{Level, State, Thread};
 
 // Reserve the lower 38% for the rack. Draw and hit-test the same cells,
 // including the gutter around each mesh. Never scroll or crop the rack.
-const LEFT: f32 = -0.96;
-const TOP: f32 = -0.19;
+const LEFT: f32 = -0.93;
+const TOP: f32 = -0.15;
 pub fn cell(level: &Level) -> [f32; 2] {
     [
-        1.92 / level.columns as f32,
-        0.758 / (level.rack.len() / level.columns) as f32,
+        1.86 / level.columns as f32,
+        0.774 / (level.rack.len() / level.columns) as f32,
     ]
 }
 /// The mesh is rigid. NDC has unequal pixel units on a portrait screen,
 /// so apply just one physical scale and compensate for the viewport.
 pub fn spool_shape(_color: u32, scale: f32, aspect: f32, fill: f32) -> [f32; 4] {
     [0., scale / aspect, scale, fill.clamp(0., 1.)]
+}
+pub fn socket(level: &Level) -> [f32; 4] {
+    let [dx, dy] = cell(level);
+    [7., dx * 0.48, dy * 0.48, 0.]
 }
 pub fn rack(level: &Level, i: usize) -> [f32; 2] {
     let [dx, dy] = cell(level);
@@ -25,7 +29,7 @@ pub fn rack(level: &Level, i: usize) -> [f32; 2] {
 }
 pub fn hit(level: &Level, x: f32, y: f32) -> Option<usize> {
     let [dx, dy] = cell(level);
-    if !(LEFT..-LEFT).contains(&x) || !(TOP - 0.758..TOP).contains(&y) {
+    if !(LEFT..-LEFT).contains(&x) || !(TOP - 0.774..TOP).contains(&y) {
         return None;
     }
     let col = ((x - LEFT) / dx).floor() as usize;
@@ -34,11 +38,14 @@ pub fn hit(level: &Level, x: f32, y: f32) -> Option<usize> {
     (col < level.columns && i < level.rack.len()).then_some(i)
 }
 pub fn slot(level: &Level, i: usize) -> [f32; 2] {
-    [((i as f32 + 0.5) / level.slots as f32 - 0.5) * 1.78, -0.058]
+    [
+        (i as f32 + 0.5 - level.slots as f32 * 0.5) * cell(level)[0],
+        -0.033,
+    ]
 }
 pub fn layout(aspect: f32) -> ([f32; 2], [f32; 2]) {
-    let side = (aspect * 0.97).min(0.415);
-    ([0., 0.435], [side / aspect, side])
+    let side = (aspect * 0.84).min(0.35);
+    ([0., 0.455], [side / aspect, side])
 }
 
 /// Screen navigation is independent from the Android lifecycle.
@@ -64,12 +71,7 @@ pub enum MenuAction {
     Back,
 }
 
-pub const MAP_SPACING: f32 = 0.30;
-pub const MAP_CENTER: f32 = 0.10;
-pub const PLAY_Y: f32 = -0.80;
-pub fn map_y(index: usize, scroll: f32) -> f32 {
-    MAP_CENTER + (index as f32 - scroll) * MAP_SPACING
-}
+pub const PLAY_Y: f32 = -0.75;
 pub fn play_pulse(time: f32) -> f32 {
     1.025 - 0.025 * (time * std::f32::consts::PI).cos()
 }
@@ -97,7 +99,7 @@ pub fn menu_buttons(screen: Screen) -> &'static [(f32, MenuAction)] {
 
 pub fn menu_action(screen: Screen, x: f32, y: f32) -> Option<MenuAction> {
     if screen == Screen::Home {
-        if x.abs() < 0.735 && (y - PLAY_Y).abs() < 0.11 {
+        if x.abs() < 0.83 && (y - PLAY_Y).abs() < 0.11 {
             return Some(MenuAction::Continue);
         }
         if (x - 0.75).abs() < 0.23 && (y - 0.89).abs() < 0.085 {
@@ -140,7 +142,7 @@ pub fn toolbar_hit(x: f32, y: f32, menu: bool) -> Option<usize> {
     if (y - 0.914).abs() > 0.056 {
         return None;
     }
-    if (x - 0.76).abs() <= 0.16 {
+    if (x - 0.83).abs() <= 0.17 {
         return Some(2);
     }
     if !menu {
@@ -234,34 +236,6 @@ pub fn slot_risk(state: &State) -> (usize, bool) {
     (occupied, occupied + 1 >= state.slots.len())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rejection {
-    Locked,
-    Full,
-}
-
-#[derive(Clone, Copy)]
-pub struct Feedback {
-    pub cell: usize,
-    pub reason: Rejection,
-    pub remaining: f32,
-}
-
-impl Feedback {
-    pub fn new(cell: usize, reason: Rejection) -> Self {
-        Self {
-            cell,
-            reason,
-            remaining: 0.7,
-        }
-    }
-
-    pub fn advance(&mut self, dt: f32) -> bool {
-        self.remaining = (self.remaining - dt.max(0.)).max(0.);
-        self.remaining > 0.
-    }
-}
-
 /// Convert NDC to equal physical units for the Verlet simulation.
 fn thread_point(p: [f32; 2], aspect: f32) -> [f32; 2] {
     [p[0] * aspect, p[1]]
@@ -277,8 +251,8 @@ pub fn bottom_position(level: &Level, i: usize, fall: f32, aspect: f32) -> [f32;
 
 pub fn spool_scale(level: &Level, aspect: f32) -> f32 {
     let [dx, dy] = cell(level);
-    (dy * 0.46)
-        .min(dx * aspect * 0.56)
+    (dy * 0.415)
+        .min(dx * aspect * 0.44)
         .min(0.82 * aspect / level.slots as f32)
 }
 // Fixed simulation step for the wind thread so animation speed never depends
@@ -682,22 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn rejection_feedback_expires_without_changing_rules() {
-        for reason in [Rejection::Locked, Rejection::Full] {
-            let mut f = Feedback::new(3, reason);
-            assert_eq!(f.cell, 3);
-            assert_eq!(f.reason, reason);
-            assert!(f.advance(0.2));
-            assert!(!f.advance(1.));
-        }
-    }
-
-    #[test]
-    fn picker_and_picture_fit_portrait_surfaces() {
-        assert_eq!(map_y(4, 4.), MAP_CENTER);
-        assert!(map_y(5, 4.) > MAP_CENTER);
-        assert!(map_y(3, 4.) < MAP_CENTER);
-        assert_eq!(menu_action(Screen::Home, 0., MAP_CENTER), None);
+    fn home_and_picture_fit_portrait_surfaces() {
+        assert_eq!(menu_action(Screen::Home, 0., 0.48), None);
+        assert_eq!(menu_action(Screen::Home, 0., 0.08), None);
         assert_eq!(
             menu_action(Screen::Home, 0., PLAY_Y),
             Some(MenuAction::Continue)
@@ -766,6 +727,27 @@ mod tests {
         q.sample(0.017);
         assert!(!q.reduced);
     }
+    #[test]
+    fn opening_geometry_matches_the_portrait_trays() {
+        for index in 0..thread_core::LEVEL_COUNT {
+            let level = thread_core::builtin_level(index);
+            let state = State::new(&level);
+            let [dx, dy] = cell(&level);
+            let [_, w, h, _] = socket(&level);
+            assert!(2. * w <= dx && 2. * h <= dy);
+            for i in 0..level.rack.len() {
+                assert_eq!(state.unlocked(&level, i), i < level.columns);
+            }
+            for i in 0..level.slots {
+                let [x, y] = slot(&level, i);
+                assert!(x.abs() + w < 0.92 && y - h > -0.10 && y + h < 0.03);
+                if i > 0 {
+                    assert!((x - slot(&level, i - 1)[0] - dx).abs() < 0.00001);
+                }
+            }
+        }
+    }
+
     #[test]
     fn spool_pixel_scale_is_uniform_in_rack_flight_and_slots() {
         for (width, height) in [(360., 640.), (720., 1440.), (1080., 2400.)] {

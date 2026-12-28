@@ -34,6 +34,11 @@ class SmokeWaitTests(unittest.TestCase):
             for x in range(150, 440, 3):
                 i = 4 * (y * 720 + x)
                 frame[i:i+3] = bytes([80, 65, 70])
+        self.assertFalse(android_smoke.map_visible(frame))
+        for y in range(625, 695, 4):
+            for x in range(280, 440, 4):
+                i = 4 * (y * 720 + x)
+                frame[i:i+3] = bytes([220, 48, 80])
         self.assertTrue(android_smoke.map_visible(frame))
 
     def test_save_rgba_frame_is_png(self):

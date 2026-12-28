@@ -100,124 +100,6 @@ def screen(name):
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
     return capture()
 
-def picker_node(labels, timeout=30):
-    """Find a visible system picker control by its text or description."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            adb("shell", "uiautomator", "dump", "/sdcard/threadbloom-picker.xml")
-            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/threadbloom-picker.xml"))
-            for node in root.iter("node"):
-                if any(node.get(key, "") in labels for key in ("text", "content-desc")):
-                    bounds = re.findall(r"\d+", node.get("bounds", ""))
-                    if len(bounds) == 4:
-                        x1,y1,x2,y2 = map(int, bounds)
-                        if x2 > x1 and y2 > y1:
-                            return (x1+x2)//2, (y1+y2)//2
-        except (ET.ParseError, subprocess.CalledProcessError):
-            pass
-        time.sleep(1)
-    return None
-
-
-def smoke_dense_import():
-    """Exercise the actual signed client with a 128×128 authored picture."""
-    name = "ThreadBloomDenseSmoke.json"
-    remote = "/sdcard/Download/" + name
-    adb("push", "assets/levels/butterfly.json", remote)
-    try:
-        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-            "-d", "file://" + remote)
-        adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ImportActivity")
-        # The file may appear in Recents immediately after the push.
-        point = picker_node({name}, timeout=5)
-        if point is None:
-            roots = picker_node({"Show roots", "Show roots and locations"}, timeout=10)
-            if roots is None:
-                raise RuntimeError("Cannot locate the document picker roots")
-            tap(*roots)
-            downloads = picker_node({"Downloads"}, timeout=10)
-            if downloads is None:
-                raise RuntimeError("Cannot locate Downloads in the picker")
-            tap(*downloads)
-            point = picker_node({name}, timeout=8)
-            if point is None:
-                # Files pushed over adb may not yet be indexed by Downloads.
-                roots = picker_node({"Show roots", "Show roots and locations"}, timeout=10)
-                if roots is not None:
-                    tap(*roots)
-                    model = adb("shell", "getprop", "ro.product.model").decode().strip()
-                    storage = picker_node({model, "Internal storage", "This device"}, timeout=8)
-                    if storage is not None:
-                        tap(*storage)
-                        folder = picker_node({"Download", "Downloads"}, timeout=8)
-                        if folder is not None:
-                            tap(*folder)
-                            point = picker_node({name}, timeout=10)
-        if point is None:
-            raise RuntimeError("Dense smoke document is missing from the picker")
-        tap(*point, delay=1)
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            activities = adb("shell", "dumpsys", "activity", "activities")
-            if any(b"topResumedActivity" in line and (PACKAGE + "/.BloomActivity").encode() in line
-                   for line in activities.splitlines()):
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError("Dense import did not return to the game")
-        time.sleep(5)
-        screen("dense-128")
-        try:
-            for width, height, density, label in [
-                (360, 640, 140, "dense-small"),
-                (1080, 1920, 420, "dense-large"),
-            ]:
-                adb("shell", "wm", "size", f"{width}x{height}")
-                adb("shell", "wm", "density", str(density))
-                time.sleep(5)
-                capture(width, height)
-                (OUT / f"{label}.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        finally:
-            adb("shell", "wm", "size", "720x1440")
-            adb("shell", "wm", "density", "280")
-            time.sleep(5)
-        def pacing_lines():
-            logs = adb("logcat", "-d", "-s", "RustStdoutStderr:I").decode("utf-8", "replace")
-            return [line for line in logs.splitlines() if "ThreadBloom animation pacing:" in line]
-        previous_pacing = pacing_lines()
-        for cell in (0, 1, 2):
-            tap(round(14.4 + (cell + 0.5) * 86.4), 891, 0)
-        time.sleep(4)
-        screen("dense-128-parallel")
-        # Wait for the dense board's winding to settle, then collect its
-        # measured frame intervals from the native client.
-        last, stable_since = None, None
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            frame = capture()[120*2880:1390*2880]
-            now = time.monotonic()
-            if frame == last:
-                if stable_since is not None and now - stable_since >= 2:
-                    break
-            else:
-                stable_since = now
-            last = frame
-            time.sleep(0.5)
-        else:
-            raise RuntimeError("Dense winding did not settle")
-        pacing = pacing_lines()
-        if not pacing or (previous_pacing and pacing[-1] == previous_pacing[-1]):
-            raise RuntimeError("No native animation pacing measurement")
-        print("Dense picture", pacing[-1], flush=True)
-        memory = adb("shell", "dumpsys", "meminfo", PACKAGE).decode("utf-8", "replace")
-        print("Dense picture memory:", " | ".join(
-            line.strip() for line in memory.splitlines()
-            if "TOTAL PSS" in line or "TOTAL:" in line), flush=True)
-    finally:
-        adb("shell", "rm", "-f", remote, "/sdcard/threadbloom-picker.xml")
-
-
 def check(name, modal):
     pixels = screen(name)
     # Result controls occupy the lower panel, leaving the embroidery visible.
@@ -275,7 +157,10 @@ def map_visible(pixels):
     # Title text occupies the centre-left of the header only on the map.
     samples = [pixels[4*(y*720+x):4*(y*720+x)+3]
                for y in range(65, 120, 3) for x in range(150, 440, 3)]
-    return sum(max(c) < 160 for c in samples) > 30
+    tile = [pixels[4*(y*720+x):4*(y*720+x)+3] for y in range(625, 695, 4)
+            for x in range(280, 440, 4)]
+    return (sum(max(c) < 160 for c in samples) > 30
+            and sum(r > 160 and r-g > 70 for r, g, b in tile) > len(tile)*0.25)
 
 
 def wait_for_map(timeout=25):
@@ -354,6 +239,7 @@ def smoke_language():
     tap(360, 677)
     adb("shell", "am", "force-stop", PACKAGE)
     start()
+    screen("home-ru")
     tap(630, 79)
     persisted = screen("settings-russian-restarted")
     # Ignore pixels outside the sheet; compare the selected state and labels.
@@ -399,8 +285,8 @@ def play_bloom():
             or [order.count(i) for i in range(len(expected))] != expected):
         raise RuntimeError("Invalid solver path for the introductory rack")
     for move, i in enumerate(order):
-        x = round(14.4 + (i % 8 + 0.5) * 86.4)
-        y = round(856.8 + (i // 8 + 0.5) * 68.22)
+        x = round(25.2 + (i % 8 + 0.5) * 83.7)
+        y = round(828 + (i // 8 + 0.5) * 69.66)
         before = capture()[120*2880:1390*2880]
         tap(x, y, 0.35)
         if move in (0, 7, 31, 55):
@@ -463,10 +349,8 @@ def main():
         install(previous)
         start()
         screen("before-upgrade-tutorial")
-        # Older releases used three dialog taps. Guided releases accept
-        # highlighted rack cells instead.
-        for _ in range(3):
-            tap(360, 750)
+        # The previous signed v0.14 client also opens on Home.
+        tap(360, 1296)
         for i in (0, 1, 8):
             tap(round(14.4 + (i % 8 + 0.5) * 86.4),
                 round(856.8 + (i // 8 + 0.5) * 68.22))
@@ -481,6 +365,35 @@ def main():
         install("ThreadBloom.apk")
     start()
     smoke_language()
+    # Check the shipped surface at the reference aspect, including both locales.
+    try:
+        adb("shell", "wm", "size", "720x1600")
+        time.sleep(4)
+        def portrait(name):
+            pixels = capture(720, 1600)
+            save_rgba_frame(name, pixels, 720, 1600)
+            return pixels
+        home = portrait("home-9x20")
+        adb("shell", "input", "swipe", "360", "370", "360", "930", "500")
+        tap(360, 414)
+        if portrait("fixed-9x20")[300*2880:1120*2880] != home[300*2880:1120*2880]:
+            raise RuntimeError("Swipe or locked tile changed the current level")
+        tap(640, 70)
+        tap(360, 752)
+        tap(360, 1400)
+        portrait("ru-9x20")
+        tap(360, 1400)
+        game = portrait("game-9x20")
+        if game[300*2880:1120*2880] == home[300*2880:1120*2880]:
+            raise RuntimeError("Play did not open the board")
+        tap(660, 60)
+        tap(360, 992)
+        tap(640, 70)
+        tap(360, 544)
+        tap(360, 1400)
+    finally:
+        adb("shell", "wm", "size", "720x1440")
+        time.sleep(4)
     continue_from_home()
     check("tutorial", False)
     board = capture()
@@ -493,7 +406,7 @@ def main():
         raise RuntimeError("Picture or slots changed after a rejected tap")
     # Three taps can enter separate slots before their flights finish.
     for cell in (0, 1, 2):
-        tap(round(14.4 + (cell + 0.5) * 86.4), 891, 0)
+        tap(round(25.2 + (cell + 0.5) * 83.7), 863, 0)
     screen("parallel-flight")
     for frame in range(10):
         (OUT / f"winding-{frame:02d}.png").write_bytes(adb("exec-out", "screencap", "-p"))
@@ -506,7 +419,7 @@ def main():
     wait_for_map()
     tap(360, 1296)
     check("leaf", False)
-    tap_and_settle(round(14.4 + 0.5 * 86.4), 891)
+    tap_and_settle(round(25.2 + 0.5 * 83.7), 863)
     tap(634, 62)
     tap(360, 1066)  # Undo
     check("undo", False)
@@ -542,18 +455,12 @@ def main():
     start()
     continue_from_home()
     check("recreated", False)
-    # Map browsing must not start another level; Play resumes only the
-    # current uncompleted level regardless of the visible map position.
+    # Resume the same campaign after recreation.
     tap(634, 62)
     tap(360, 893)  # Main menu
-    screen("map-centered")
-    adb("shell", "input", "swipe", "360", "370", "360", "930", "500")
-    screen("map-future")
-    tap(360, 550)  # A visible cube is not interactive.
-    screen("map-browse-only")
-    tap(360, 1296)
+    screen("home-resume")
+    tap(360, 1260)
     check("map-resume", False)
-    smoke_dense_import()
     check_no_failures(baseline)
 
 

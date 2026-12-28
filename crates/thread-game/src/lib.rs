@@ -11,8 +11,6 @@ mod font;
 #[cfg(target_os = "android")]
 mod game;
 #[cfg(any(target_os = "android", test))]
-mod import;
-#[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod play;
 #[cfg(test)]

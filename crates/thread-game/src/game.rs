@@ -8,7 +8,7 @@ use crate::{
 use std::{path::PathBuf, sync::atomic::Ordering};
 #[cfg(test)]
 use thread_core::builtin_level;
-use thread_core::{Level, State, LEVEL_COUNT};
+use thread_core::{Level, State};
 
 struct Game {
     level: Level,
@@ -23,38 +23,18 @@ struct Game {
     directory: Option<PathBuf>,
     screen: play::Screen,
     return_screen: play::Screen,
-    map_scroll: f32,
-    map_target: f32,
     map_clock: f32,
-    map_drag: Option<(u64, f64)>,
     unlock_flash: Vec<f32>,
     victory_elapsed: f32,
-    custom: bool,
-    feedback: Option<play::Feedback>,
     transition: f32,
     save_elapsed: f32,
 }
 impl Game {
     fn new(directory: Option<PathBuf>, system_language: Option<String>) -> Self {
         let mut progress = progress::load(&directory);
-        let mut level = progress.level(progress.current);
-        let mut custom = false;
-        if let Some(candidate) = directory
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p.join("custom-level.json")).ok())
-            .and_then(|s| serde_json::from_str::<Level>(&s).ok())
-        {
-            if candidate.validate().is_ok() {
-                level = candidate;
-                custom = true;
-            }
-        }
-        level.validate().expect("valid demo");
-        let (state, history) = if custom {
-            (State::new(&level), Vec::new())
-        } else {
-            progress::restore(&level, &mut progress)
-        };
+        let level = progress.level(progress.current);
+        level.validate().expect("valid campaign");
+        let (state, history) = progress::restore(&level, &mut progress);
         progress.russian = progress.language.russian(system_language.as_deref());
         eprintln!(
             "ThreadBloom locale: {:?}, system={:?}, russian={}",
@@ -62,7 +42,6 @@ impl Game {
         );
         let mut animation = Animations::default();
         animation.resume(&state);
-        let map_scroll = progress.current_unfinished().unwrap_or(LEVEL_COUNT - 1) as f32;
         Self {
             level,
             state,
@@ -76,27 +55,11 @@ impl Game {
             directory,
             screen: play::Screen::Home,
             return_screen: play::Screen::Home,
-            map_scroll,
-            map_target: map_scroll,
             map_clock: 0.,
-            map_drag: None,
             unlock_flash: Vec::new(),
             victory_elapsed: 0.,
-            custom,
-            feedback: None,
             transition: 0.,
             save_elapsed: 0.,
-        }
-    }
-    fn receive_import(&mut self) {
-        if let Some(level) = crate::import::PENDING
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take())
-        {
-            self.level = level;
-            self.custom = true;
-            self.reset();
         }
     }
     fn refresh_language(&mut self, system_language: Option<String>) {
@@ -119,7 +82,7 @@ impl Game {
         if index >= self.progress.unlocked {
             return;
         }
-        if index == self.progress.current && !self.custom {
+        if index == self.progress.current {
             self.screen = play::Screen::Playing;
             self.redraw();
             return;
@@ -138,12 +101,10 @@ impl Game {
             self.progress.moves = self.progress.saved_moves.remove(&index).unwrap_or_default();
             self.progress.actions = self.progress.saved_actions.remove(&index);
         }
-        self.feedback = None;
         self.unlock_flash.clear();
         self.victory_elapsed = 0.;
         self.transition = 0.65;
         self.level = self.progress.level(index);
-        self.custom = false;
         self.screen = play::Screen::Playing;
         let (state, history) = progress::restore(&self.level, &mut self.progress);
         self.state = state;
@@ -152,24 +113,13 @@ impl Game {
         self.persist();
         self.redraw();
     }
-    fn open_map(&mut self, animate: bool) {
+    fn open_map(&mut self) {
         self.screen = play::Screen::Home;
-        self.map_target = self
-            .progress
-            .current_unfinished()
-            .unwrap_or(LEVEL_COUNT - 1) as f32;
-        self.map_scroll = if animate {
-            self.progress.current as f32
-        } else {
-            self.map_target
-        };
         self.map_clock = 0.;
         self.victory_elapsed = 0.;
-        self.map_drag = None;
         self.redraw();
     }
     fn reset(&mut self) {
-        self.feedback = None;
         self.unlock_flash.clear();
         self.victory_elapsed = 0.;
         self.transition = 0.;
@@ -177,32 +127,27 @@ impl Game {
         self.history.clear();
         self.screen = play::Screen::Playing;
         self.animation = Animations::default();
-        if !self.custom {
-            self.progress.moves.clear();
-            self.progress.actions = Some(Vec::new());
-            self.persist();
-        }
+        self.progress.moves.clear();
+        self.progress.actions = Some(Vec::new());
+        self.persist();
         self.redraw();
     }
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
-            self.feedback = None;
             self.unlock_flash.clear();
             self.transition = 0.;
             self.state = state;
             self.animation.resume(&self.state);
-            if !self.custom {
-                self.progress.moves.pop();
-                if let Some(actions) = &mut self.progress.actions {
-                    if let Some(i) = actions
-                        .iter()
-                        .rposition(|a| matches!(a, progress::Action::Tap(_)))
-                    {
-                        actions.truncate(i);
-                    }
+            self.progress.moves.pop();
+            if let Some(actions) = &mut self.progress.actions {
+                if let Some(i) = actions
+                    .iter()
+                    .rposition(|a| matches!(a, progress::Action::Tap(_)))
+                {
+                    actions.truncate(i);
                 }
-                self.persist();
             }
+            self.persist();
             self.redraw();
         }
     }
@@ -212,10 +157,9 @@ impl Game {
     fn transient(&self) -> bool {
         self.screen == play::Screen::Home
             || (self.screen == play::Screen::Playing
-                && (self.feedback.is_some()
-                    || self.transition > 0.
+                && (self.transition > 0.
                     || self.unlock_flash.iter().any(|&t| t > 0.)
-                    || (self.state.won() && !self.custom)))
+                    || (self.state.won())))
     }
     fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
@@ -224,7 +168,7 @@ impl Game {
     }
     fn back(&mut self) {
         if self.screen == play::Screen::Settings && self.return_screen == play::Screen::Home {
-            self.open_map(false);
+            self.open_map();
             return;
         }
         self.screen = match self.screen {
@@ -262,10 +206,10 @@ impl Game {
                         self.return_screen = self.screen;
                         self.screen = Screen::Settings;
                     }
-                    MenuAction::Home => self.open_map(false),
+                    MenuAction::Home => self.open_map(),
                     MenuAction::Back => {
                         if self.return_screen == Screen::Home {
-                            self.open_map(false);
+                            self.open_map();
                         } else {
                             self.screen = self.return_screen;
                         }
@@ -291,7 +235,7 @@ impl Game {
         }
         if self.state.won() {
             if self.animation.is_none() && nx.abs() < 0.55 && (-0.63..-0.35).contains(&ny) {
-                self.open_map(true);
+                self.open_map();
             }
             return;
         }
@@ -306,19 +250,10 @@ impl Game {
             return;
         }
         if let Some(i) = play::hit(&self.level, nx, ny) {
-            let reason = if !self.state.unlocked(&self.level, i) {
-                Some(play::Rejection::Locked)
-            } else if self.state.slots.iter().all(Option::is_some) {
-                Some(play::Rejection::Full)
-            } else {
-                None
-            };
-            if let Some(reason) = reason {
-                self.feedback = Some(play::Feedback::new(i, reason));
-                self.redraw();
+            if !self.state.unlocked(&self.level, i) || self.state.slots.iter().all(Option::is_some)
+            {
                 return;
             }
-            self.feedback = None;
             self.transition = 0.;
             let before = self.state.clone();
             if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
@@ -330,14 +265,12 @@ impl Game {
                     }
                 }
                 self.history.push(before);
-                if !self.custom {
-                    self.progress.moves.push(i);
-                    self.progress
-                        .actions
-                        .get_or_insert_with(Vec::new)
-                        .push(progress::Action::Tap(i));
-                    self.persist();
-                }
+                self.progress.moves.push(i);
+                self.progress
+                    .actions
+                    .get_or_insert_with(Vec::new)
+                    .push(progress::Action::Tap(i));
+                self.persist();
                 self.animation.insert(animation, self.level.slots);
                 self.redraw();
             }
@@ -346,14 +279,6 @@ impl Game {
     fn tick(&mut self, dt: f32) {
         if self.screen == play::Screen::Home {
             self.map_clock = (self.map_clock + dt) % 2.;
-            if self.map_drag.is_none() {
-                let delta = self.map_target - self.map_scroll;
-                self.map_scroll += delta * (dt * 9.).min(1.);
-                if delta.abs() < 0.001 {
-                    self.map_scroll = self.map_target;
-                }
-            }
-            return;
         }
         if self.screen != play::Screen::Playing {
             return;
@@ -363,18 +288,13 @@ impl Game {
             *flash = (*flash - dt).max(0.);
         }
         self.transition = (self.transition - dt).max(0.);
-        if let Some(feedback) = &mut self.feedback {
-            if !feedback.advance(dt) {
-                self.feedback = None;
-            }
-        }
         let Some(gpu) = &self.gpu else { return };
         let aspect = gpu.config.width as f32 / gpu.config.height as f32;
         if self.animation.is_none() {
-            if self.state.won() && !self.custom {
+            if self.state.won() {
                 self.victory_elapsed += dt;
                 if self.victory_elapsed >= 4. {
-                    self.open_map(true);
+                    self.open_map();
                 }
             }
             return;
@@ -382,20 +302,15 @@ impl Game {
         let events = self
             .animation
             .tick(&mut self.state, &self.level, aspect, dt);
-        if !self.custom {
-            if let Some(actions) = &mut self.progress.actions {
-                actions.extend(events.iter().copied());
-            }
+        if let Some(actions) = &mut self.progress.actions {
+            actions.extend(events.iter().copied());
         }
         if self.animation.is_none() {
-            if self.state.won() && !self.custom {
+            if self.state.won() {
                 self.progress.complete();
-                self.persist();
             }
-            if !self.custom {
-                self.persist();
-            }
-        } else if !self.custom && !events.is_empty() && self.save_elapsed >= 1. {
+            self.persist();
+        } else if !events.is_empty() && self.save_elapsed >= 1. {
             self.persist();
             self.save_elapsed = 0.;
         }
@@ -484,16 +399,14 @@ impl App {
                 russian: self.game.russian,
                 screen: self.game.screen,
                 progress: &self.game.progress,
-                map_scroll: self.game.map_scroll,
                 map_clock: self.game.map_clock,
                 unlock_flash: &self.game.unlock_flash,
-                feedback: self.game.feedback,
                 transition: self.game.transition,
                 celebration,
                 completion: (self.game.state.won()
                     && !animating
                     && self.game.screen == play::Screen::Playing)
-                    .then_some(!self.game.custom && self.game.progress.next_level().is_some()),
+                    .then_some(self.game.progress.next_level().is_some()),
             });
         }
     }
@@ -523,30 +436,12 @@ impl App {
             match motion.action() {
                 MotionAction::Down | MotionAction::PointerDown => {
                     let p = motion.pointer_at_index(motion.pointer_index());
-                    if self.game.screen == play::Screen::Home
-                        && self.game.map_drag.is_none()
-                        && matches!(motion.action(), MotionAction::Down)
-                    {
-                        if let Some(gpu) = &self.game.gpu {
-                            let y = 1. - 2. * p.y() / gpu.config.height as f32;
-                            if (-0.62..0.74).contains(&y) {
-                                self.game.map_drag = Some((p.pointer_id() as u64, p.y() as f64));
-                            }
-                        }
-                    }
                     self.game
                         .taps
                         .start(p.pointer_id() as u64, [p.x() as f64, p.y() as f64]);
                 }
                 MotionAction::Up | MotionAction::PointerUp => {
                     let p = motion.pointer_at_index(motion.pointer_index());
-                    if self
-                        .game
-                        .map_drag
-                        .is_some_and(|(id, _)| id == p.pointer_id() as u64)
-                    {
-                        self.game.map_drag = None;
-                    }
                     if let Some(pos) = self.game.taps.end(
                         p.pointer_id() as u64,
                         [p.x() as f64, p.y() as f64],
@@ -557,19 +452,6 @@ impl App {
                 }
                 MotionAction::Move => {
                     for p in motion.pointers() {
-                        if let Some((id, previous)) = self.game.map_drag {
-                            if id == p.pointer_id() as u64 {
-                                if let Some(gpu) = &self.game.gpu {
-                                    let delta = (p.y() as f64 - previous) as f32 * 2.
-                                        / gpu.config.height as f32
-                                        / play::MAP_SPACING;
-                                    self.game.map_scroll = (self.game.map_scroll + delta)
-                                        .clamp(0., (LEVEL_COUNT - 1) as f32);
-                                    self.game.map_target = self.game.map_scroll;
-                                    self.game.map_drag = Some((id, p.y() as f64));
-                                }
-                            }
-                        }
                         self.game.taps.moved(
                             p.pointer_id() as u64,
                             [p.x() as f64, p.y() as f64],
@@ -582,7 +464,6 @@ impl App {
                         self.game.taps.cancel(p.pointer_id() as u64);
                     }
                     self.game.taps.clear();
-                    self.game.map_drag = None;
                 }
                 _ => return InputStatus::Unhandled,
             }
@@ -650,7 +531,6 @@ pub fn run(android_app: android_activity::AndroidApp) {
                     gpu.detach();
                 }
                 app.game.taps.clear();
-                app.game.map_drag = None;
                 app.last_frame = None;
                 active = false;
             }
@@ -669,20 +549,17 @@ pub fn run(android_app: android_activity::AndroidApp) {
             PollEvent::Main(MainEvent::Resume { .. }) => {
                 active = true;
                 app.game.refresh_language(android_app.config().language());
-                app.game.receive_import();
                 app.game.redraw();
             }
             PollEvent::Main(MainEvent::Pause) => {
                 app.game.persist();
                 active = false;
                 app.game.taps.clear();
-                app.game.map_drag = None;
                 app.last_frame = None;
             }
             PollEvent::Main(MainEvent::ConfigChanged { .. }) => {
                 app.game.refresh_language(android_app.config().language());
             }
-            PollEvent::Main(MainEvent::GainedFocus) => app.game.receive_import(),
             PollEvent::Main(MainEvent::InputAvailable) => {
                 let density = android_app.config().density().unwrap_or(160) as f64 / 160.;
                 app.input(&android_app, 12. * density);
@@ -733,14 +610,9 @@ mod tests {
             directory: None,
             screen: play::Screen::Home,
             return_screen: play::Screen::Home,
-            map_scroll: 0.,
-            map_target: 0.,
             map_clock: 0.,
-            map_drag: None,
             unlock_flash: Vec::new(),
             victory_elapsed: 0.,
-            custom: false,
-            feedback: None,
             transition: 0.,
             save_elapsed: 0.,
         }

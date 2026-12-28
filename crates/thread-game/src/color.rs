@@ -9,6 +9,17 @@ pub(crate) fn rgb(c: u32) -> [f32; 4] {
 
 /// Presentation-only chroma adjustment; never mutate palette IDs or layouts.
 pub(crate) fn art_rgb(c: u32) -> [f32; 4] {
+    // Dye swatches shared by the introductory embroidery, flanges and live yarn.
+    match c {
+        0xf9c5ca => return rgb(0xff80a6),
+        0xe49dae => return rgb(0xff3878),
+        0xd17490 => return rgb(0xe90956),
+        0x985b71 => return rgb(0x9d0737),
+        0x739585 => return rgb(0x668909),
+        0xb3caa8 => return rgb(0xacc535),
+        0xf8cd7d => return rgb(0xffbf09),
+        _ => {}
+    }
     let r = ((c >> 16) & 255) as f32 / 255.;
     let g = ((c >> 8) & 255) as f32 / 255.;
     let b = (c & 255) as f32 / 255.;
@@ -17,7 +28,7 @@ pub(crate) fn art_rgb(c: u32) -> [f32; 4] {
     }
     let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let channel = |v: f32| {
-        let v = (luma + (v - luma) * 1.24).clamp(0., 1.);
+        let v = (luma + (v - luma) * 1.46).clamp(0., 1.);
         v * v
     };
     [channel(r), channel(g), channel(b), 1.]

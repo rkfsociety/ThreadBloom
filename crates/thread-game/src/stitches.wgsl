@@ -1,6 +1,6 @@
 @group(0) @binding(0) var ui_font: texture_2d<f32>;
 @group(0) @binding(1) var ui_sampler: sampler;
-@group(0) @binding(2) var preview_atlas: texture_2d<f32>;
+@group(0) @binding(2) var art_atlas: texture_2d<f32>;
 struct Instance {
     @location(0) position: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -50,6 +50,61 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
 @fragment fn fragment(in: Vertex) -> @location(0) vec4<f32> {
     let p = in.uv;
     var c = in.color.rgb;
+    // Two 720x1600 plates followed by an alpha mask strip for embossed type.
+    let st = vec2(0.5+0.5*p.x,0.5-0.5*p.y);
+    let extent = vec2(1792.,1600.);
+    if in.kind > 26.5 {
+        let i = u32(in.pattern+0.5);
+        var origin = vec2(1440.+176.*f32(i%2u),240.*f32(i/2u));
+        var size = vec2(176.,240.);
+        if i>=10u {
+            origin = vec2(1440.,1200.+200.*f32(i-10u));
+            size = vec2(352.,200.);
+        }
+        let uv = (origin+clamp(st*size,vec2(4.,8.),size-vec2(4.,8.)))/extent;
+        let mask = textureSampleLevel(art_atlas,ui_sampler,uv,0.).a;
+        let shade = textureSampleLevel(art_atlas,ui_sampler,uv-vec2(2.,6.)/extent,0.).a;
+        let bevel = textureSampleLevel(art_atlas,ui_sampler,uv+vec2(1.,3.)/extent,0.).a;
+        let gold = vec3(1.,0.74,0.40)*(1.+0.16*p.y+0.22*(1.-shade)-0.32*(1.-bevel));
+        let ink = select(gold,vec3(0.105,0.025,0.006),in.kind>27.5);
+        return vec4(mix(vec3(0.09,0.012,0.003),ink,mask),max(mask,0.84*shade));
+    }
+    if in.kind > 25.5 {
+        let center = vec2(0.,-0.75);
+        let fade = 1.-smoothstep(0.115,0.17,abs(p.y-center.y));
+        var q = center+(p-center)/mix(1.,c.r,fade);
+        let uv = vec2(1080.+359.5*q.x,800.-799.5*q.y);
+        let base = textureSampleLevel(art_atlas,ui_sampler,uv/extent,0.).bgr;
+        // RGB beneath the glyph masks contains the uninterrupted final-level cord.
+        if c.g<0.5 && abs(p.x)<0.48 && p.y>0.22 && p.y<0.65 {
+            let cord = textureSampleLevel(art_atlas,ui_sampler,(uv+vec2(536.,0.))/extent,0.).bgr;
+            let fade_x = 1.-smoothstep(0.35,0.48,abs(p.x));
+            let fade_y = 1.-smoothstep(0.16,0.21,abs(p.y-0.435));
+            return vec4(mix(base,cord,fade_x*fade_y),1.);
+        }
+        return vec4(base,1.);
+    }
+    if in.kind > 24.5 {
+        let r = length(p);
+        if r>1. { discard; }
+        return vec4(mix(vec3(0.14,0.026,0.005),c,smoothstep(0.78,0.88,r))*(0.85+0.25*p.y),1.);
+    }
+    if in.kind > 23.5 {
+        // Fit the wooden opening to the square board without scaling the controls.
+        let w = c.r+0.02;
+        let x = abs(p.x);
+        let u = select(0.832*x/w,0.832+0.168*(x-w)/(1.-w),x>w);
+        let px = mix(p.x,sign(p.x)*u,smoothstep(0.05,0.09,p.y)*(1.-smoothstep(0.83,0.86,p.y)));
+        var sample_x=px;
+        if p.y<0.054 && p.y> -0.123 {
+            // Centre the small tray on its actual slot count.
+            let inside = c.g;
+            let tx = min(x/inside,1.)*0.89 + max(0.,x-inside);
+            sample_x = sign(p.x)*select(tx,0.982+0.016*sin((tx-0.982)*62.5),tx>0.982);
+        }
+        let uv = vec2(360.+sample_x*359.5,1600.*st.y);
+        return vec4(textureSampleLevel(art_atlas,ui_sampler,uv/extent,0.).bgr,1.);
+    }
     if in.kind > 10.5 && in.kind < 11.5 {
         let glyph = u32(in.pattern + 0.5);
         let tile = vec2<f32>(f32(glyph % 16u) * 80., f32(glyph / 16u) * 96.);
@@ -94,11 +149,6 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
         let grain = cos(p.x*125.+p.y*9.);
         let bevel = smoothstep(0.975,1.,max(abs(p.x),abs(p.y)));
         return vec4(c*(0.95+0.07*grain*(1.-smoothstep(0.7,3.,fwidth(p.x*125.)))-0.25*bevel),1.);
-    } else if in.kind > 17.5 {
-        let i = u32(in.pattern + 0.5);
-        let tile = vec2(f32(i % 4u), f32(i / 4u)) * 48.;
-        let uv = (tile + vec2(0.5) + vec2((p.x+1.)*0.5,(1.-p.y)*0.5)*47.) / vec2(192.,144.);
-        return vec4(textureSampleLevel(preview_atlas, ui_sampler, uv, 0.).rgb, 1.);
     } else if in.kind > 16.5 {
         // Moon and scattered stitched stars, used only in the lavender corners.
         let q = vec2(p.x*in.pattern,p.y);
@@ -187,9 +237,9 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
     } else if in.kind > 9.5 {
         let d = length(p);
         if d > 1. { discard; }
-        let ring = smoothstep(0.71, 0.85, d);
-        let grain = 0.06 * cos(atan2(p.y, p.x) * 32.);
-        c = mix(c * (0.35 + 0.10 * p.y), c*(0.9+grain+0.12*p.y), ring);
+        let ring = smoothstep(0.78, 0.84, d);
+        let grain = 0.25 * cos(atan2(p.y, p.x) * 24.+d*15.);
+        c = mix(vec3(0.14,0.009,0.25)*pow(0.81-0.65*p.y,2.), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
         // The small decorative motifs are drawn separately, at their own size.
         c *= 0.955 + 0.02*p.y + 0.02*(1.-dot(p,p)*0.5);
@@ -203,8 +253,10 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
             c *= 0.98+0.025*sin(145.*p.x+sin(7.*p.y))+0.10*p.y;
             if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
         } else if in.kind>6.5 {
-            let rim = smoothstep(0.74,0.98,max(abs(p.x),abs(p.y)));
-            c *= 0.97 - rim*(0.17+0.09*p.y) - 0.06*p.y;
+            let lip = smoothstep(0.10,0.17,edge);
+            let suede = 0.026*sin(in.clip.x*2.7+sin(in.clip.y*1.7)*7.);
+            c *= 0.99 + suede - (0.49+0.23*p.y)*smoothstep(-0.2,0.16,edge);
+            c += lip*vec3(0.27,0.16,0.09)*(1.-p.y);
         } else {
             c *= 0.98+0.055*p.y-0.095*smoothstep(0.09,0.18,edge);
             if p.y>0.84 {c+=vec3(0.025);}
