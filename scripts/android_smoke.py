@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 import subprocess
 import time
 import zipfile
+import zlib
 
 PACKAGE = "io.github.rkfsociety.threadbloom"
 OUT = Path("screens")
@@ -230,8 +231,7 @@ def check(name, modal):
     return samples
 
 
-def check_finished_art():
-    pixels = capture()
+def finished_art_fraction(pixels):
     colorful = 0
     total = 0
     for y in range(200, 600, 4):
@@ -240,8 +240,60 @@ def check_finished_art():
             rgb = pixels[i:i+3]
             colorful += max(rgb) - min(rgb) > 45
             total += 1
-    if colorful < total * 0.10:
-        raise RuntimeError("Finished embroidery is missing from the result screen")
+    return colorful / total
+
+
+def victory_visible(pixels):
+    # The gap above an empty rack is also flat. Require the reconstructed
+    # embroidery AND the result panel in the same frame.
+    if finished_art_fraction(pixels) < 0.10:
+        return False
+    samples = [pixels[i:i+3] for y in range(828, 848, 4)
+               for x in range(150, 570, 4) for i in [4*(y*720+x)]]
+    button = [pixels[i:i+3] for y in range(1050, 1090, 4)
+              for x in range(160, 265, 3) for i in [4*(y*720+x)]]
+    return (max(samples.count(c) for c in set(samples)) / len(samples) > 0.85
+            and sum(r-g > 18 and b > g for r, g, b in button) / len(button) > 0.85)
+
+
+def save_rgba_frame(name, pixels, width=720, height=1440):
+    # Save the exact sampled frame, not a second screencap that can race the
+    # automatic return to the progress map.
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(
+            ">I", zlib.crc32(tag + data))
+    stride = width * 4
+    rows = b"".join(b"\0" + pixels[i:i+stride] for i in range(0, len(pixels), stride))
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(rows))
+           + chunk(b"IEND", b""))
+    (OUT / f"{name}.png").write_bytes(png)
+
+
+def map_visible(pixels):
+    # Title text occupies the centre-left of the header only on the map.
+    samples = [pixels[4*(y*720+x):4*(y*720+x)+3]
+               for y in range(65, 120, 3) for x in range(150, 440, 3)]
+    return sum(max(c) < 160 for c in samples) > 30
+
+
+def wait_for_map(timeout=25):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pixels = capture()
+        if map_visible(pixels):
+            save_rgba_frame("map-transition-start", pixels)
+            time.sleep(2)
+            centered = capture()
+            if not map_visible(centered):
+                raise RuntimeError("Progress map did not remain visible")
+            save_rgba_frame("map-next-level", centered)
+            print("Automatic return to progress map", flush=True)
+            return
+        time.sleep(0.25)
+    screen("map-transition-timeout")
+    raise RuntimeError("Victory did not automatically return to progress map")
 
 
 def unchanged_board_and_slots(before, after):
@@ -361,10 +413,12 @@ def play_bloom():
             # Victory now automatically returns to the progress map. Capture
             # the result as soon as the modal is visible, before it transitions.
             if move + 1 == len(order):
-                samples = [pixels[i:i+3] for y in range(828, 848, 4)
-                           for x in range(150, 570, 4) for i in [4*(y*720+x)]]
-                if max(samples.count(c) for c in set(samples)) / len(samples) > 0.85:
+                if victory_visible(pixels):
+                    save_rgba_frame("won", pixels)
+                    print("Won with restored embroidery", finished_art_fraction(pixels), flush=True)
                     break
+                time.sleep(0.25)
+                continue
             frame = pixels[120*2880:1390*2880]
             now = time.monotonic()
             if frame != before and frame == last:
@@ -449,10 +503,7 @@ def main():
     tap(360, 1238)  # Restart
     check("reset", False)
     play_bloom()
-    check("won", True)
-    check_finished_art()
-    tap(360, 1073)
-    screen("map-next-level")
+    wait_for_map()
     tap(360, 1296)
     check("leaf", False)
     tap_and_settle(round(14.4 + 0.5 * 86.4), 891)

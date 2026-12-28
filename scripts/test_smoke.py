@@ -1,4 +1,6 @@
 import subprocess
+import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -6,6 +8,40 @@ import android_smoke
 
 
 class SmokeWaitTests(unittest.TestCase):
+    def test_victory_requires_restored_art_not_empty_rack(self):
+        frame = bytearray([240, 235, 230, 255] * (720 * 1440))
+        self.assertFalse(android_smoke.victory_visible(bytes(frame)))
+        for y in range(200, 600, 4):
+            for x in range(150, 570, 4):
+                i = 4 * (y * 720 + x)
+                frame[i:i+3] = bytes([220, 100, 150])
+        self.assertFalse(android_smoke.victory_visible(bytes(frame)))
+        for y in range(1050, 1090, 4):
+            for x in range(160, 265, 3):
+                i = 4 * (y * 720 + x)
+                frame[i:i+3] = bytes([215, 175, 182])
+        self.assertTrue(android_smoke.victory_visible(bytes(frame)))
+        for y in range(828, 848, 4):
+            for x in range(150, 570, 4):
+                i = 4 * (y * 720 + x)
+                frame[i:i+3] = bytes([x % 256, y % 256, 0])
+        self.assertFalse(android_smoke.victory_visible(bytes(frame)))
+
+    def test_map_detector_uses_header_title(self):
+        frame = bytearray([240, 235, 230, 255] * (720 * 1440))
+        self.assertFalse(android_smoke.map_visible(frame))
+        for y in range(65, 120, 3):
+            for x in range(150, 440, 3):
+                i = 4 * (y * 720 + x)
+                frame[i:i+3] = bytes([80, 65, 70])
+        self.assertTrue(android_smoke.map_visible(frame))
+
+    def test_save_rgba_frame_is_png(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(android_smoke, "OUT", Path(directory)):
+                android_smoke.save_rgba_frame("test", b"\xff\x00\x00\xff", 1, 1)
+            self.assertTrue((Path(directory) / "test.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
     def test_anr_and_crash_detection_ignores_old_and_other_events(self):
         old = f"1 am_anr: {android_smoke.PACKAGE}"
         new = f"2 am_crash: {android_smoke.PACKAGE}"
@@ -82,3 +118,4 @@ class SmokeWaitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

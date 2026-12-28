@@ -228,3 +228,11 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - GitHub Actions: Python 25/25, Rust 61/61, Rustfmt and Clippy passed. All 12 shipped levels validated and solved by thread-tools. Android
   smoke, screenshots, physical-device performance and production release remain
   pending until CI and Android verification are actually performed.
+- Signed Android candidate built on main (ARM64 + x86_64; production v2
+  signature and previous signer match). Emulator upgraded v0.13.0 and
+  executed all 72 solver moves. First smoke attempt's victory detector
+  misidentified the empty rack while the last spool was still winding.
+  Corrected it to require restored embroidery and the visible result
+  button in the same captured frame, and to wait for the automatic
+  map transition. Added three Python tests (28 total). Release remains
+  gated on a complete successful smoke run.
