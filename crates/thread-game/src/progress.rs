@@ -488,4 +488,3 @@ mod tests {
         assert!(replay(&level, &[usize::MAX]).is_none());
     }
 }
-

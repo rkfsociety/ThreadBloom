@@ -154,7 +154,10 @@ impl Game {
     }
     fn open_map(&mut self, animate: bool) {
         self.screen = play::Screen::Home;
-        self.map_target = self.progress.current_unfinished().unwrap_or(LEVEL_COUNT - 1) as f32;
+        self.map_target = self
+            .progress
+            .current_unfinished()
+            .unwrap_or(LEVEL_COUNT - 1) as f32;
         self.map_scroll = if animate {
             self.progress.current as f32
         } else {
@@ -323,8 +326,7 @@ impl Game {
             if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
                 self.unlock_flash.resize(self.level.rack.len(), 0.);
                 for (cell, flash) in self.unlock_flash.iter_mut().enumerate() {
-                    if !before.unlocked(&self.level, cell)
-                        && self.state.unlocked(&self.level, cell)
+                    if !before.unlocked(&self.level, cell) && self.state.unlocked(&self.level, cell)
                     {
                         *flash = 0.32;
                     }
@@ -797,4 +799,3 @@ mod tests {
         assert_eq!(game.progress.current, before);
     }
 }
-

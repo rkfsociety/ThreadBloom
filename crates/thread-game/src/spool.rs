@@ -228,4 +228,3 @@ mod tests {
         assert_eq!(std::mem::align_of::<Vertex>(), 4);
     }
 }
-

@@ -621,12 +621,8 @@ impl Gpu {
                     shape: [2., scale / aspect, scale * 0.43, 0.],
                 });
                 let color = art_rgb(level.palette[spool.color as usize]);
-                let mut shape = play::spool_shape(
-                    spool.color,
-                    h,
-                    aspect,
-                    fill / spool.capacity as f32,
-                );
+                let mut shape =
+                    play::spool_shape(spool.color, h, aspect, fill / spool.capacity as f32);
                 shape[0] += turn;
                 self.spool_scratch.push(Instance {
                     position,
@@ -708,7 +704,11 @@ impl Gpu {
                     });
                     self.label(
                         &mut instances,
-                        if russian { "Настройки" } else { "Settings" },
+                        if russian {
+                            "Настройки"
+                        } else {
+                            "Settings"
+                        },
                         [0.75, 0.89],
                         0.022_f32.min(aspect * 0.055),
                         aspect,
@@ -1026,4 +1026,3 @@ mod tests {
         assert_eq!(std::mem::align_of::<Instance>(), 4);
     }
 }
-

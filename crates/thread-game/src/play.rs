@@ -889,7 +889,10 @@ mod tests {
                     }
                 }
                 assert!(animations.is_none());
-                assert_eq!(state, solver_state, "client cursor or state diverged at {index}");
+                assert_eq!(
+                    state, solver_state,
+                    "client cursor or state diverged at {index}"
+                );
             }
             assert!(state.won(), "client scheduling failed for level {index}");
             assert!(state.slots.iter().all(Option::is_none));
@@ -915,4 +918,3 @@ mod tests {
         assert_eq!(fast, slow);
     }
 }
-

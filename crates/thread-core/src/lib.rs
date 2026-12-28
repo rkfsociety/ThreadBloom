@@ -413,10 +413,11 @@ impl State {
                     let matching = |slot: usize, spool: &Option<Spool>| {
                         available(slot) && spool.as_ref().is_some_and(|p| p.color == color)
                     };
-                    if let Some(slot) =
-                        self.slots.iter().enumerate().position(|(slot, spool)| {
-                            !assigned[slot] && matching(slot, spool)
-                        })
+                    if let Some(slot) = self
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .position(|(slot, spool)| !assigned[slot] && matching(slot, spool))
                     {
                         assigned[slot] = true;
                         targets.push((i, slot));
@@ -1653,4 +1654,3 @@ mod tests {
         }
     }
 }
-
