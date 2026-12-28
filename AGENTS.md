@@ -64,3 +64,7 @@
 - v0.14.0 was published after the signed APK and Android smoke passed in
   run 52253933341. Keep physical-device performance acceptance separate from
   emulator results. Verify all 12 campaign levels in regression tests.
+
+- Ship one signed universal APK with arm64-v8a and armeabi-v7a native
+  libraries. Keep x86_64 for emulator smoke. Verify native ELF and ZIP
+  alignment in CI before release.

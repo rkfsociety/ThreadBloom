@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           components: clippy
       - uses: actions/setup-java@v6.3.0
         with:
@@ -81,7 +81,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
       - run: cargo ndk -t arm64-v8a clippy -p thread-game --lib --locked -- -D warnings
-      - run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p thread-game --release --lib --locked
+      - run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build -p thread-game --release --lib --locked
       - name: Prepare APK signing
         id: signing
         env:
@@ -116,6 +116,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/metadata"
           grep -F "package: name='io.github.rkfsociety.threadbloom' versionCode='$THREADBLOOM_VERSION_CODE' versionName='$THREADBLOOM_VERSION'" "$RUNNER_TEMP/metadata"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 scripts/verify_apk_native.py "$apk"
           mkdir -p dist
           cp "$apk" dist/ThreadBloom.apk
       - name: Remove temporary signing key

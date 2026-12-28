@@ -235,3 +235,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   devices. The software-rendered CI emulator measured 251.41 ms mean over
   32 animated frames and 32,531 KiB PSS for the dense scene. These measurements
   do not establish physical-device performance.
+
+## Android installation compatibility follow-up
+
+- [x] Add an armeabi-v7a build alongside arm64-v8a and x86_64 after a
+  report that Android rejected the v0.14.0 package. The reported device ABI
+  and package-manager error remain unconfirmed.
+- [x] Check each packaged native library's ELF machine, load alignment and
+  ZIP alignment before publishing. Retain the production signing key.
+- [ ] Confirm installation and gameplay on the reporting device.
