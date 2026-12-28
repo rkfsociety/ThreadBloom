@@ -340,6 +340,16 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn progress_map_chooses_only_first_unfinished_level() {
+        let mut p = Progress::default();
+        assert_eq!(p.current_unfinished(), Some(0));
+        p.completed.extend([0, 2]);
+        assert_eq!(p.current_unfinished(), Some(1));
+        p.completed.extend(0..LEVEL_COUNT);
+        assert_eq!(p.current_unfinished(), None);
+    }
+
+    #[test]
     fn completion_unlocks_one_level_and_finishes_at_menu() {
         let mut p = Progress::default();
         for i in 0..LEVEL_COUNT {

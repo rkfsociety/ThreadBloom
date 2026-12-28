@@ -11,7 +11,7 @@
 - Never commit signing keys or passwords. Production signing uses GitHub Actions secrets.
 - Dense pictures support up to 128×128 cells. Verify authored witnesses with parallel winding rounds and preserve each published layout revision for started saves. Check opening risk and thread counts across the authored difficulty sequence.
 - Record verified work in ROADMAP.md. Physical-device checks remain open until performed.
-- Work on main without force-pushing or overwriting unrelated changes.
+- Work directly on main without force-pushing or overwriting unrelated changes. Never create pull requests or temporary branches unless the user explicitly requests them. Validate before publication; do not strip the previous release on failure.
 
 - Current campaign winding scans the exposed bottom row from left to right, skipping unsuitable colors and respecting dependencies, one target per eligible slot per round. Use the same target selector in the solver and client; preserve historical tap-only replay and immutable older layouts.
 - Keep the white/pastel game surface, soft cotton stitches, identical rigid spool geometry/material/physical scale in rack, flight and slots, and a single compact gameplay menu. No board markers, hint labels, slot counts or rack dashes. Only queued holes show a small remaining count.
