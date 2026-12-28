@@ -225,6 +225,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   Revision-four campaign geometry and single-target scan retained for saves.
 - Local Python witness replay: 12/12 levels empty all stitches and slots;
   minimum pairwise OKLab distance across palettes at least 0.104.
-- Python tests: 25/25 passed; GitHub Actions Rust formatting and 60/60 Rust tests passed. Clippy, Android
+- GitHub Actions: Python 25/25, Rust 61/61, Rustfmt and Clippy passed. All 12 shipped levels validated and solved by thread-tools. Android
   smoke, screenshots, physical-device performance and production release remain
   pending until CI and Android verification are actually performed.
