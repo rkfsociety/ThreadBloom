@@ -11,11 +11,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use thread_core::{Level, State, LEVEL_COUNT};
+use thread_core::{Level, State};
 use wgpu::rwh::{
     AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle,
     WindowHandle,
 };
+
+use crate::ui::{backdrop, home, icon, label, panel, panel_button, patch, LINEN, WALNUT};
 
 struct AndroidWindow(NativeWindow);
 impl HasWindowHandle for AndroidWindow {
@@ -31,13 +33,7 @@ impl HasDisplayHandle for AndroidWindow {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct Instance {
-    position: [f32; 2],
-    color: [f32; 4],
-    shape: [f32; 4],
-}
+pub(crate) use crate::ui::Instance;
 pub(crate) struct Scene<'a> {
     pub(crate) level: &'a Level,
     pub(crate) state: &'a State,
@@ -77,36 +73,6 @@ pub(crate) struct Gpu {
     pub(crate) lost: Arc<AtomicBool>,
 }
 impl Gpu {
-    fn backdrop(instances: &mut Vec<Instance>, theme: &str, aspect: f32, menu: bool) {
-        // Original corner illustrations, not a repeating wallpaper. The warm
-        // textile ground is neutral so neighboring yarn colors remain distinct.
-        let (base, accent, motif) = match theme {
-            "lavender" => ([0.94, 0.92, 0.97, 1.], [0.24, 0.18, 0.46, 0.62], 17.),
-            "lagoon" => ([0.91, 0.96, 0.95, 1.], [0.13, 0.45, 0.49, 0.62], 14.),
-            "dawn" => ([0.97, 0.93, 0.90, 1.], [0.50, 0.20, 0.24, 0.65], 12.),
-            _ => ([0.94, 0.96, 0.90, 1.], [0.27, 0.43, 0.20, 0.62], 15.),
-        };
-        instances.push(Instance {
-            position: [0., 0.],
-            color: base,
-            shape: [9., 1., 1., 0.],
-        });
-        // Just two composed corner ornaments, clear of the board and controls.
-        let r = if menu { 0.095 } else { 0.055 };
-        instances.push(Instance {
-            position: [-0.76, if menu { 0.89 } else { 0.925 }],
-            color: accent,
-            shape: [motif, r / aspect, r, -1.],
-        });
-        if menu {
-            instances.push(Instance {
-                position: [0.76, -0.89],
-                color: accent,
-                shape: [motif, r / aspect, r, 1.],
-            });
-        }
-    }
-
     pub(crate) async fn new(window: NativeWindow, wake: AndroidAppWaker) -> Self {
         let (width, height) = (window.width().max(1) as u32, window.height().max(1) as u32);
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -218,34 +184,6 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let art_atlas = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ThreadBloom materials and lettering"),
-            size: wgpu::Extent3d {
-                width: 1792,
-                height: 1600,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            art_atlas.as_image_copy(),
-            include_bytes!("../../../assets/bloom.bgra"),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(1792 * 4),
-                rows_per_image: Some(1600),
-            },
-            wgpu::Extent3d {
-                width: 1792,
-                height: 1600,
-                depth_or_array_layers: 1,
-            },
-        );
         let font_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("UI font"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -259,12 +197,6 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(
-                        &art_atlas.create_view(&Default::default()),
-                    ),
                 },
             ],
         });
@@ -351,92 +283,6 @@ impl Gpu {
     pub(crate) fn layout(&self) -> ([f32; 2], [f32; 2]) {
         play::layout(self.config.width as f32 / self.config.height as f32)
     }
-    /// Draw centered, antialiased glyphs at a physical scale.
-    fn digits(
-        instances: &mut Vec<Instance>,
-        text: &str,
-        center: [f32; 2],
-        height: f32,
-        aspect: f32,
-        dark: bool,
-    ) {
-        let step = height * 0.84 / aspect;
-        for (i, digit) in text.bytes().enumerate() {
-            instances.push(Instance {
-                position: [
-                    center[0] + (i as f32 + 0.5 - text.len() as f32 * 0.5) * step,
-                    center[1],
-                ],
-                color: [1.; 4],
-                shape: [
-                    if dark { 28. } else { 27. },
-                    height * 176. / 240. / aspect,
-                    height,
-                    (digit - b'0') as f32,
-                ],
-            });
-        }
-    }
-    fn label(
-        &self,
-        instances: &mut Vec<Instance>,
-        text: &str,
-        center: [f32; 2],
-        height: f32,
-        aspect: f32,
-    ) {
-        let unit = 2. * height / 48.;
-        let width: f32 = text.chars().map(font::advance).sum::<f32>() * unit / aspect;
-        let mut x = center[0] - width * 0.5;
-        for ch in text.chars() {
-            if ch != ' ' {
-                instances.push(Instance {
-                    position: [x + 17. * unit / aspect, center[1]],
-                    color: [0.105, 0.075, 0.085, 1.],
-                    shape: [
-                        11.,
-                        height * 40. / 48. / aspect,
-                        height,
-                        font::index(ch) as f32,
-                    ],
-                });
-            }
-            x += font::advance(ch) * unit / aspect;
-        }
-    }
-
-    fn panel_button(
-        &self,
-        instances: &mut Vec<Instance>,
-        center: [f32; 2],
-        label: &str,
-        primary: bool,
-        aspect: f32,
-    ) {
-        let color = if primary {
-            [0.69, 0.43, 0.47, 1.]
-        } else {
-            [0.98, 0.95, 0.91, 1.]
-        };
-        instances.push(Instance {
-            position: [center[0], center[1] - 0.008],
-            color: [0.39, 0.25, 0.28, 0.19],
-            shape: [6., 0.73, 0.102, 0.],
-        });
-        instances.push(Instance {
-            position: center,
-            color,
-            shape: [6., 0.72, 0.098, 0.],
-        });
-        self.label(
-            instances,
-            label,
-            center,
-            0.050_f32.min(aspect * 0.16),
-            aspect,
-        );
-    }
-
     pub(crate) fn render(&mut self, scene: Scene<'_>) {
         let Scene {
             level,
@@ -462,17 +308,25 @@ impl Gpu {
             && state.lost(level);
         let mut board_index = None;
         self.spool_scratch.clear();
+        backdrop(&mut instances);
         if screen == play::Screen::Playing {
-            instances.push(Instance {
-                position: [0.; 2],
-                color: [
-                    size[0],
-                    play::cell(level)[0] * level.slots as f32 * 0.5 + 0.014,
-                    0.,
-                    1.,
-                ],
-                shape: [24., 1., 1., 0.],
-            });
+            panel(
+                &mut instances,
+                center[1],
+                size[0] + 0.031 / aspect,
+                size[1] + 0.031,
+                aspect,
+            );
+            patch(&mut instances, [0., -0.537], [0.966, 0.408], WALNUT, 8.);
+            let [dx, dy] = play::cell(level);
+            patch(
+                &mut instances,
+                [0., -0.033],
+                [dx * level.slots as f32 * 0.5 + 0.02, dy * 0.5 + 0.01],
+                WALNUT,
+                8.,
+            );
+            icon(&mut instances, [0.83, 0.914], aspect, false);
             // All picture sizes use one textured quad. The control row preserves
             // per-column gravity and winding without thousands of GPU instances.
             board_index = Some(instances.len() as u32);
@@ -499,7 +353,6 @@ impl Gpu {
                 });
             }
             let modal = completion.is_some() || lost;
-            let [dx, dy] = play::cell(level);
             let scale = play::spool_scale(level, aspect);
             for i in 0..level.rack.len() {
                 let queued = level.rack_count(i) > 1;
@@ -656,69 +509,26 @@ impl Gpu {
         use play::{MenuAction, Screen};
         if screen != Screen::Playing {
             if screen != Screen::Home {
-                Self::backdrop(&mut instances, "dawn", aspect, true);
+                panel(&mut instances, 0., 0.92, 0.926, aspect);
             }
             match screen {
                 Screen::Home => {
-                    let current = progress.current_unfinished();
-                    let n = current.unwrap_or(LEVEL_COUNT - 1) + 1;
-                    let pulse = play::play_pulse(map_clock);
-                    instances.push(Instance {
-                        position: [0.; 2],
-                        color: [pulse, if n < LEVEL_COUNT { 1. } else { 0. }, 0., 1.],
-                        shape: [26., 1., 1., 0.],
-                    });
-                    Self::digits(
+                    home(
                         &mut instances,
-                        &n.to_string(),
-                        [0., 0.083],
-                        if n >= 10 { 0.134 } else { 0.187 },
+                        progress.current_unfinished(),
+                        russian,
                         aspect,
-                        false,
+                        map_clock,
                     );
-                    if n < LEVEL_COUNT {
-                        Self::digits(
-                            &mut instances,
-                            &(n + 1).to_string(),
-                            [0., 0.486],
-                            0.074,
-                            aspect,
-                            true,
-                        );
-                    }
-                    if current.is_some() {
-                        instances.push(Instance {
-                            position: [0.168 * pulse, play::PLAY_Y],
-                            color: [1.; 4],
-                            shape: [
-                                27.,
-                                0.35 * pulse,
-                                0.114 * pulse,
-                                if russian { 10. } else { 11. },
-                            ],
-                        });
-                    } else {
-                        self.label(
-                            &mut instances,
-                            if russian {
-                                "Все уровни пройдены"
-                            } else {
-                                "All levels completed"
-                            },
-                            [0., -0.25],
-                            0.033,
-                            aspect,
-                        );
-                    }
                 }
-                Screen::Pause => self.label(
+                Screen::Pause => label(
                     &mut instances,
                     if russian { "Меню" } else { "Menu" },
                     [0., 0.77],
                     0.07_f32.min(aspect * 0.19),
                     aspect,
                 ),
-                Screen::Settings => self.label(
+                Screen::Settings => label(
                     &mut instances,
                     if russian {
                         "Настройки"
@@ -739,7 +549,7 @@ impl Gpu {
                             | (MenuAction::Russian, progress::Language::Russian)
                             | (MenuAction::English, progress::Language::English)
                     );
-                self.panel_button(
+                panel_button(
                     &mut instances,
                     [0., y],
                     play::action_label(action, russian),
@@ -752,11 +562,14 @@ impl Gpu {
             .or(lost.then_some(false))
             .filter(|_| screen == Screen::Playing)
         {
-            instances.push(Instance {
-                position: [0., -0.57],
-                color: [0.94, 0.86, 0.88, 1.],
-                shape: [5., 1., 0.43, 0.],
-            });
+            panel(&mut instances, -0.56, 0.92, 0.414, aspect);
+            let title = match (lost, russian) {
+                (true, true) => "Нет ходов",
+                (true, false) => "No moves left",
+                (false, true) => "Победа",
+                (false, false) => "Victory",
+            };
+            label(&mut instances, title, [0., -0.278], 0.047, aspect);
             let primary = if lost {
                 MenuAction::Undo
             } else if has_next {
@@ -764,7 +577,7 @@ impl Gpu {
             } else {
                 MenuAction::Home
             };
-            self.panel_button(
+            panel_button(
                 &mut instances,
                 [0., -0.49],
                 if !lost && has_next {
@@ -780,7 +593,7 @@ impl Gpu {
                 aspect,
             );
             if lost {
-                self.panel_button(
+                panel_button(
                     &mut instances,
                     [0., -0.77],
                     play::action_label(MenuAction::Reset, russian),
@@ -823,7 +636,11 @@ impl Gpu {
                         color: [1., 0.77, 0.45, 1.],
                         shape: [25., r / aspect, r, 0.],
                     });
-                    Self::digits(&mut instances, remaining, badge, r * 1.15, aspect, false);
+                    let start = instances.len();
+                    label(&mut instances, remaining, badge, r * 1.03, aspect);
+                    for glyph in &mut instances[start..] {
+                        glyph.color = LINEN;
+                    }
                 }
             }
         }

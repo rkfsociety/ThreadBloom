@@ -66,3 +66,14 @@
 - Ship one signed universal APK with arm64-v8a and armeabi-v7a native
   libraries. Keep x86_64 for emulator smoke. Verify native ELF and ZIP
   alignment in CI before release.
+
+## v0.15.1 · independent interface artwork
+
+- Follow [the UI catalogue](assets/ui/README.md). Never ship a reference
+  screen or crops of one. Record provenance for each approved replacement.
+- Reuse ui.rs components across Home, gameplay, settings, pause and results.
+  Typeset every label and number separately. Transform button face, shadow and
+  glyphs together. Keep the backdrop outside the animated instance range.
+- Keep material preparation offline and reuse GPU resources. Check RU/EN,
+  pulse extremes and static surroundings. Preserve square canvas geometry,
+  uniform spool scale and all current campaign data and mechanics.

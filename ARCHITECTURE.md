@@ -71,12 +71,9 @@ A successful main build publishes one ThreadBloom.apk asset. Semantic versions f
 
 ## Textile art
 
-The two user-supplied ThreadBloom references were adapted with ImageGen to
-remove fixed numbers, prior progress, sample artwork and spools. The packed
-assets/bloom.bgra texture is 1792×1600, row-major BGRA8 sRGB. Two 720×1600
-plates hold gameplay and Home. The last 352 columns store the final-level
-cord in RGB and rasterized Georgia Bold digits and Bold Italic RU/EN button
-labels in alpha (two columns of 176×240 masks, then two 352×200 labels).
-No font software is embedded in this texture. The Android renderer uploads
-it once per GPU initialization. The board texture, per-cell stitches, yarn,
-slot fills, level digits and queue badges are drawn from live game state.
+The v0.15.1 UI uses original procedural components in thread-game/src/ui.rs
+and stitches.wgsl. The renderer batches wood frames, linen panels, sockets,
+ornaments and controls as independent instances. Only the button instance
+range scales around PLAY_Y. All copy and counters use the existing Noto Sans
+R8 atlas (1280×1056, 16 columns of 80×96 glyphs). The earlier full-screen
+texture and embedded masks are removed. See [asset specifications](assets/ui/README.md).

@@ -255,3 +255,14 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [x] Inspect offscreen wgpu output at 720×1600 including the last level.
   Exercise fixed Home, RU/EN and gameplay at that size in Android smoke.
 - [ ] Verify sustained frame pacing and touch comfort on physical hardware.
+
+## v0.15.1 — independent textile interface
+
+- [x] Remove both screen plates and embedded type. Compose the board surround,
+  Home, settings, pause and results from reusable procedural components.
+- [x] Keep text and counters in the font pass. Test isolated Play scaling in
+  RU/EN at three portrait ratios including the final and completed states.
+- [x] Document [individual artwork requirements](assets/ui/README.md).
+- [ ] Integrate individually approved illustrations as they arrive.
+- [ ] Inspect Android captures of both pulse extremes, settings, results,
+  flight and winding. Measure frame pacing and memory on a physical device.

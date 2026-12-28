@@ -1,0 +1,222 @@
+//! Original procedural artwork. See assets/ui/README.md for replacement specs.
+use crate::{font, play};
+use thread_core::LEVEL_COUNT;
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[cfg_attr(target_os = "android", derive(bytemuck::Pod, bytemuck::Zeroable))]
+pub(crate) struct Instance {
+    pub(crate) position: [f32; 2],
+    pub(crate) color: [f32; 4],
+    pub(crate) shape: [f32; 4],
+}
+type Tint = [f32; 4];
+const VELVET: Tint = [0.19, 0.019, 0.038, 1.];
+pub(crate) const LINEN: Tint = [0.92, 0.74, 0.5, 1.];
+pub(crate) const WALNUT: Tint = [0.32, 0.103, 0.036, 1.];
+const HONEY: Tint = [1., 0.56, 0.16, 1.];
+const INK: Tint = [0.085, 0.017, 0.009, 1.];
+
+pub(crate) fn patch(
+    out: &mut Vec<Instance>,
+    position: [f32; 2],
+    half: [f32; 2],
+    color: Tint,
+    kind: f32,
+) {
+    out.push(Instance {
+        position,
+        color,
+        shape: [kind, half[0], half[1], 0.],
+    });
+}
+
+pub(crate) fn panel(out: &mut Vec<Instance>, y: f32, w: f32, h: f32, aspect: f32) {
+    patch(out, [0., y], [w, h], WALNUT, 8.);
+    patch(out, [0., y], [w - 0.014 / aspect, h - 0.014], LINEN, 24.);
+}
+
+pub(crate) fn backdrop(instances: &mut Vec<Instance>) {
+    patch(instances, [0.; 2], [1.; 2], VELVET, 9.);
+}
+
+/// Draw centered, antialiased glyphs at a physical scale.
+pub(crate) fn label(
+    instances: &mut Vec<Instance>,
+    text: &str,
+    center: [f32; 2],
+    height: f32,
+    aspect: f32,
+) {
+    let advances = text.chars().map(font::advance).sum::<f32>();
+    let height = height.min(1.29 * aspect * 24. / advances.max(1.));
+    let unit = 2. * height / 48.;
+    let width = advances * unit / aspect;
+    let mut x = center[0] - width * 0.5;
+    for ch in text.chars() {
+        if ch != ' ' {
+            instances.push(Instance {
+                position: [x + 17. * unit / aspect, center[1]],
+                color: INK,
+                shape: [
+                    11.,
+                    height * 40. / 48. / aspect,
+                    height,
+                    font::index(ch) as f32,
+                ],
+            });
+        }
+        x += font::advance(ch) * unit / aspect;
+    }
+}
+
+pub(crate) fn panel_button(
+    instances: &mut Vec<Instance>,
+    center: [f32; 2],
+    caption: &str,
+    primary: bool,
+    aspect: f32,
+) {
+    let [x, y] = center;
+    patch(instances, [x, y - 0.009], [0.72, 0.101], INK, 6.);
+    patch(
+        instances,
+        center,
+        [0.72, 0.098],
+        if primary { HONEY } else { LINEN },
+        24.,
+    );
+    label(instances, caption, center, 0.05, aspect);
+}
+
+pub(crate) fn icon(out: &mut Vec<Instance>, center: [f32; 2], aspect: f32, settings: bool) {
+    let h = if settings { 0.064 } else { 0.046 };
+    let w = (h / aspect).min(0.145);
+    patch(out, center, [w, h], HONEY, 6.);
+    for i in -1..=1 {
+        let y = center[1] + i as f32 * h * 0.39;
+        patch(out, [center[0], y], [w * 0.57, h * 0.066], INK, 6.);
+        if settings {
+            let x = center[0] + w * if i == 0 { 0.29 } else { -0.21 };
+            patch(out, [x, y], [w * 0.13, h * 0.155], INK, 6.);
+        }
+    }
+}
+
+pub(crate) fn home(
+    instances: &mut Vec<Instance>,
+    current: Option<usize>,
+    russian: bool,
+    aspect: f32,
+    map_clock: f32,
+) {
+    let n = current.unwrap_or(LEVEL_COUNT - 1) + 1;
+    let pulse = play::play_pulse(map_clock);
+    panel(instances, 0.15, 0.89, 0.66, aspect);
+    patch(instances, [0., 0.886], [0.53, 0.065], LINEN, 24.);
+    label(
+        instances,
+        "ThreadBloom",
+        [0., 0.886],
+        0.037_f32.min(aspect * 0.079),
+        aspect,
+    );
+    icon(instances, [0.75, 0.89], aspect, true);
+    let r = 0.216_f32.min(aspect * 0.49);
+    for side in [-1., 1.] {
+        instances.push(Instance {
+            position: [side * 0.65, 0.11],
+            color: WALNUT,
+            shape: [12., 0.14, 0.34, side],
+        });
+    }
+    patch(
+        instances,
+        [0., 0.098],
+        [r / aspect, r],
+        [0.55, 0.055, 0.025, 1.],
+        24.,
+    );
+    let start = instances.len();
+    label(instances, &n.to_string(), [0., 0.098], r * 0.58, aspect);
+    for glyph in &mut instances[start..] {
+        glyph.color = LINEN;
+    }
+    if n < LEVEL_COUNT {
+        label(instances, &(n + 1).to_string(), [0., 0.52], 0.062, aspect);
+    }
+    let hoop = 0.095_f32.min(aspect * 0.21);
+    patch(instances, [0., -0.315], [hoop / aspect, hoop], VELVET, 16.);
+    if current.is_some() {
+        let start = instances.len();
+        panel_button(
+            instances,
+            [0., play::PLAY_Y],
+            if russian { "Играть" } else { "Play" },
+            true,
+            aspect,
+        );
+        for part in &mut instances[start..] {
+            part.position[0] *= pulse;
+            part.position[1] = play::PLAY_Y + (part.position[1] - play::PLAY_Y) * pulse;
+            part.shape[1] *= pulse;
+            part.shape[2] *= pulse;
+        }
+    } else {
+        panel(instances, play::PLAY_Y, 0.87, 0.113, aspect);
+        label(
+            instances,
+            if russian {
+                "Все уровни пройдены"
+            } else {
+                "All levels completed"
+            },
+            [0., play::PLAY_Y],
+            0.033,
+            aspect,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_play_and_its_shadow_and_glyphs_pulse() {
+        for aspect in [0.4, 0.45, 0.5625] {
+            for russian in [true, false] {
+                for level in [Some(0), Some(9), Some(LEVEL_COUNT - 1), None] {
+                    let frame = |time| {
+                        let mut out = Vec::new();
+                        backdrop(&mut out);
+                        home(&mut out, level, russian, aspect, time);
+                        out
+                    };
+                    let a = frame(0.);
+                    let b = frame(1.);
+                    assert_eq!(a.len(), b.len());
+                    let mut scaled = 0;
+                    for (left, right) in a.iter().zip(b) {
+                        if left.position[1] > -0.6 || level.is_none() {
+                            assert_eq!(left.position, right.position);
+                            assert_eq!(left.shape, right.shape);
+                        } else {
+                            scaled += 1;
+                            assert_eq!(right.shape[1], left.shape[1] * play::play_pulse(1.));
+                            assert_eq!(right.shape[2], left.shape[2] * play::play_pulse(1.));
+                        }
+                    }
+                    assert_eq!(
+                        scaled,
+                        if level.is_none() {
+                            0
+                        } else if russian {
+                            8
+                        } else {
+                            6
+                        }
+                    );
+                }
+            }
+        }
+    }
+}

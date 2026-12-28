@@ -23,6 +23,8 @@ mod renderer;
 mod spool;
 #[cfg(any(target_os = "android", test))]
 mod touch;
+#[cfg(any(target_os = "android", test))]
+mod ui;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
