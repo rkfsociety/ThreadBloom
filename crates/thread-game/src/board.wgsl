@@ -49,16 +49,18 @@ struct Vertex {
     let ta = 1.-smoothstep(0.72,1.0,da);
     let tb = 1.-smoothstep(0.72,1.0,db);
     let relief = 1.-smoothstep(0.30,1.15,footprint);
-    let lower = 0.29 + 0.90*max(0.,1.-db*db);
+    let contact = 1.-smoothstep(0.80,1.34,da);
+    let lower = (0.29 + 0.92*max(0.,1.-db*db))*(1.-0.28*contact);
     let upper = 0.32 + 1.01*max(0.,1.-da*da) - 0.09*a.y;
     let detail = 1.-smoothstep(0.12,0.65,footprint);
-    let fibers = detail*(0.043*cos(a.x*33.+a.y*10.));
-    let braid = mix(mix(0.,lower,tb),upper+fibers,ta);
+    let strand = select(b,a,ta>0.5);
+    let fibers = detail*0.058*cos(strand.y*22.+strand.x*8.);
+    let braid = mix(lower*tb,upper,ta)+fibers*max(ta,tb);
     let sheen = mix(tb*0.7*max(0.,1.-abs(b.y+0.13)*3.),
                     max(0.,1.-abs(a.y+0.14)*3.),ta);
     let inset = 1.-0.18*smoothstep(0.063,0.115,rim);
     // Fade the gaps with the relief as individual strands become subpixel.
     let gap = (1.-ta)*(1.-tb)*relief;
     let yarn = inset*texel.rgb*mix(1.,braid,relief)+vec3(0.085,0.078,0.07)*sheen*relief;
-    return vec4(yarn + gap*v.ground.rgb,1.);
+    return vec4(yarn + gap*v.ground.rgb*(1.-0.32*(1.-smoothstep(0.9,1.39,min(da,db)))),1.);
 }

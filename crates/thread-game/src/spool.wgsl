@@ -61,7 +61,9 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         color = vec3(0.95,0.55,0.26)*(0.90+0.10*grain)*occlusion;
     } else if v.material.x < 0.5 {
         // The spool flanges identify the stitch color even when empty.
-        let gloss = pow(max(0.,dot(n,normalize(vec3(-0.26,0.62,-0.83)))),12.);
+        let spec = max(0.,dot(n,normalize(vec3(-0.26,0.62,-0.83))));
+        let cube = spec*spec*spec;
+        let gloss = (cube*cube)*(cube*cube);
         let bevel = smoothstep(0.65,0.735,radius);
         color = v.tint.rgb*(1.12-0.29*bevel)+vec3(0.34,0.26,0.21)*gloss;
         color += vec3(0.13,0.09,0.06)*smoothstep(0.68,0.73,radius)*key;
@@ -73,9 +75,9 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         let ridge = 0.5+0.5*cos(phase);
         let ply_phase = phase*2.7+v.local.z*35.;
         let ply = cos(ply_phase)*(1.-smoothstep(0.6,3.0,fwidth(ply_phase)));
-        let yarn = 0.96 + visibility*(0.52*(ridge-0.50)) + 0.035*ply;
+        let yarn = 0.96 + visibility*(0.52*(ridge-0.50)) + 0.055*ply;
         let edge_shadow = smoothstep(0.45,0.60,abs(v.material.y));
-        color *= yarn * (0.98 + 0.10*key - 0.16*edge_shadow);
+        color *= yarn * (0.98 + 0.10*key - 0.23*edge_shadow);
     }
     return vec4(color * light, v.tint.a);
 }

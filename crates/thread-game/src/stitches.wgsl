@@ -57,7 +57,7 @@ fn weave(pixel: vec2<f32>) -> f32 {
     if in.kind > 24.5 {
         let r = length(p);
         if r>1. { discard; }
-        return vec4(mix(vec3(0.14,0.026,0.005),c,smoothstep(0.78,0.88,r))*(0.85+0.25*p.y),1.);
+        return vec4(mix(vec3(0.042,0.012,0.006),c,smoothstep(0.83,0.93,r))*(0.85+0.25*p.y),1.);
     }
     if in.kind > 23.5 {
         // Stitched linen patch. Measure the piping in physical pixels.
@@ -90,12 +90,6 @@ fn weave(pixel: vec2<f32>) -> f32 {
         let tick = select(abs(q.y+0.15+q.x),abs(q.y+0.12-q.x*0.9),q.x > -0.02);
         let mask = (1.-smoothstep(0.065,0.13,tick))*(1.-smoothstep(0.64,0.82,length(q)));
         return vec4(c,mask);
-    } else if in.kind > 20.5 {
-        let arch = abs(length(vec2(p.x,p.y-0.22))-0.42);
-        let bow = (1.-smoothstep(0.08,0.14,arch))*smoothstep(-0.08,0.07,p.y);
-        let body = 1.-smoothstep(0.45,0.55,max(abs(p.x),abs(p.y+0.30)));
-        let hole = ellipse(p+vec2(0.,0.24),vec2(0.09,0.15));
-        return vec4(c,max(bow,body)*(1.-hole));
     } else if in.kind > 19.5 {
         // A single, hand-stitched horizontal vine beneath the Home actions.
         let bend = p.y-0.23*sin(p.x*3.0);
@@ -196,7 +190,7 @@ fn weave(pixel: vec2<f32>) -> f32 {
         let relief = 1.-smoothstep(0.38,1.15,footprint);
         c = mix(c*0.98,shaded,0.12+0.88*relief);
     } else if in.kind < 2.5 {
-        return vec4(c, in.color.a*max(0.,1.-dot(p,p)));
+        return vec4(c, in.color.a*(1.-smoothstep(0.04,1.,dot(p,p))));
     } else if in.kind < 3.5 {
         c *= 0.75 + 0.15 * cos((p.x + p.y) * 25.);
     } else if in.kind < 4.5 {
@@ -204,9 +198,10 @@ fn weave(pixel: vec2<f32>) -> f32 {
     } else if in.kind > 9.5 {
         let d = length(p);
         if d > 1. { discard; }
-        let ring = smoothstep(0.78, 0.84, d);
-        let grain = 0.09 * cos(atan2(p.y, p.x) * 24.+d*15.);
-        c = mix(vec3(0.11,0.018,0.013)*pow(0.81-0.65*p.y,2.), c*(0.9+grain+0.12*p.y), ring);
+        let wall = smoothstep(0.52,0.86,d);
+        let well = vec3(0.009,0.004,0.003)+vec3(0.18,0.072,0.033)*wall*(0.68-0.60*p.y);
+        let lip = c*(0.82+0.28*p.y-0.34*smoothstep(0.92,1.,d));
+        c = mix(well,lip,smoothstep(0.83,0.89,d));
     } else if in.kind > 8.5 {
         // The small decorative motifs are drawn separately, at their own size.
         c *= 1.08 + 0.11*p.y - 0.21*dot(p,p) + weave(in.clip.xy);
@@ -221,9 +216,11 @@ fn weave(pixel: vec2<f32>) -> f32 {
             if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
         } else if in.kind>6.5 {
             let lip = smoothstep(0.10,0.17,edge);
-            let suede = 0.009*sin(in.clip.x*2.7+sin(in.clip.y*1.7)*7.);
-            c *= 0.99 + suede - (0.49+0.23*p.y)*smoothstep(-0.2,0.16,edge);
-            c += lip*vec3(0.10,0.055,0.025)*(1.-p.y);
+            let depth = smoothstep(-0.25,0.12,edge);
+            let raised = smoothstep(0.20,0.85,c.r);
+            c *= 0.96 - (0.56+0.30*p.y)*depth;
+            c += lip*vec3(0.11,0.062,0.032)*(1.-p.y);
+            c += raised*vec3(0.48,0.32,0.15)*lip*(1.+p.y);
         } else {
             c *= 0.98+0.055*p.y-0.095*smoothstep(0.09,0.18,edge);
             if p.y>0.84 {c+=vec3(0.025);}

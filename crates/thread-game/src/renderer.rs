@@ -357,6 +357,7 @@ impl Gpu {
                     shape: play::socket(level),
                 });
                 if queued && state.extracted[i] < level.rack_count(i) {
+                    let radius = (dx * aspect).min(dy) * 0.49;
                     instances.push(Instance {
                         position,
                         color: if unlocked {
@@ -364,7 +365,7 @@ impl Gpu {
                         } else {
                             WALNUT
                         },
-                        shape: [10., dy * 0.49 / aspect, dy * 0.49, 0.],
+                        shape: [10., radius / aspect, radius, 0.],
                     });
                 }
                 let Some(id) = level.rack_color(i, state.extracted[i]) else {
@@ -378,12 +379,7 @@ impl Gpu {
                     color: [0.027, 0.006, 0.002, 0.79],
                     shape: [2., scale * 1.19 / aspect, scale * 0.65, 0.],
                 });
-                let mut color = art_rgb(level.palette[id as usize]);
-                if !unlocked {
-                    for channel in &mut color[..3] {
-                        *channel *= 0.44;
-                    }
-                }
+                let color = art_rgb(level.palette[id as usize]);
                 self.spool_scratch.push(Instance {
                     position,
                     color,
@@ -610,37 +606,23 @@ impl Gpu {
         if badge_start > spool_start {
             let [dx, dy] = play::cell(level);
             for (i, &depth) in state.extracted.iter().enumerate() {
-                if depth >= level.rack_count(i) {
+                if level.rack_count(i) <= 1 || depth >= level.rack_count(i) {
                     continue;
                 }
                 let position = play::rack(level, i);
-                if !state.unlocked(level, i) {
-                    let r = (dx * aspect).min(dy) * 0.18;
-                    let badge = [position[0] - dx * 0.30, position[1] + dy * 0.30];
-                    patch(
-                        &mut instances,
-                        badge,
-                        [r / aspect, r],
-                        [0.036, 0.016, 0.012, 1.],
-                        6.,
-                    );
-                    patch(&mut instances, badge, [r / aspect, r], LINEN, 21.);
-                }
-                if level.rack_count(i) > 1 {
-                    let remaining = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-                        [level.rack_count(i) - state.extracted[i]];
-                    let badge = [position[0] + dx * 0.32, position[1] + dy * 0.33];
-                    let r = dy * 0.204;
-                    instances.push(Instance {
-                        position: badge,
-                        color: [1., 0.77, 0.45, 1.],
-                        shape: [25., r / aspect, r, 0.],
-                    });
-                    let start = instances.len();
-                    label(&mut instances, remaining, badge, r * 1.03, aspect);
-                    for glyph in &mut instances[start..] {
-                        glyph.color = LINEN;
-                    }
+                let counts = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+                let remaining = counts[level.rack_count(i) - depth];
+                let badge = [position[0] + dx * 0.29, position[1] + dy * 0.29];
+                let r = (dx * aspect).min(dy) * 0.216;
+                instances.push(Instance {
+                    position: badge,
+                    color: [1., 0.77, 0.45, 1.],
+                    shape: [25., r / aspect, r, 0.],
+                });
+                let start = instances.len();
+                label(&mut instances, remaining, badge, r * 1.15, aspect);
+                for glyph in &mut instances[start..] {
+                    glyph.color = LINEN;
                 }
             }
         }

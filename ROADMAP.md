@@ -277,3 +277,10 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   the unlock flash and its redraw timer. Keep queue counts separate.
 - [x] Check 62 Rust tests, 30 Python tests, formatting and Clippy locally.
 - [ ] Measure sustained frame pacing and touch comfort on a physical phone.
+
+## v0.15.3 — light and depth
+
+- [x] Use the same palette for all spools. Remove two overlay instances per
+  blocked cell and replace angular grain with directional well lighting.
+- [x] Shade crossing yarn and soften contact edges in existing shader passes.
+- [ ] Inspect portrait winding captures and measure sustained 60 FPS on hardware.
