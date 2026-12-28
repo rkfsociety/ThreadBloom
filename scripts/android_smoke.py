@@ -130,12 +130,15 @@ def victory_visible(pixels):
     # embroidery AND the result panel in the same frame.
     if finished_art_fraction(pixels) < 0.10:
         return False
-    samples = [pixels[i:i+3] for y in range(828, 848, 4)
+    samples = [pixels[i:i+3] for y in range(873, 893, 4)
                for x in range(150, 570, 4) for i in [4*(y*720+x)]]
     button = [pixels[i:i+3] for y in range(1050, 1090, 4)
-              for x in range(160, 265, 3) for i in [4*(y*720+x)]]
-    return (max(samples.count(c) for c in set(samples)) / len(samples) > 0.85
-            and sum(r-g > 18 and b > g for r, g, b in button) / len(button) > 0.85)
+              for x in range(140, 230, 3) for i in [4*(y*720+x)]]
+    # Sample inside the linen hem and left of the Next label. The weave
+    # varies per pixel, so compare material colours instead of exact repeats.
+    linen = sum(r > 190 and g > 155 and 95 < b < g-20 and r > g for r, g, b in samples)
+    honey = sum(r > 205 and r-g > 35 and g-b > 55 for r, g, b in button)
+    return linen > len(samples)*0.85 and honey > len(button)*0.85
 
 
 def save_rgba_frame(name, pixels, width=720, height=1440):
