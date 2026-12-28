@@ -215,24 +215,23 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   Re-rendered the revised screens and checked their alignment and readability.
 
 
-## v0.14.0 candidate — progress map and winding
+## v0.14.0 — progress map and winding
 
-- Implemented read-only progress map, first-unfinished Play, RU/EN settings,
-  and a transition to the next level after the victory display.
-- Empty spools, colored flanges, neutral core, fill-radius growth, distinct
-  cell depth and queue holes, including interior and lower rows.
-- Shared scan reserves multiple colors before committing a spatial batch.
-  Revision-four campaign geometry and single-target scan retained for saves.
-- Local Python witness replay: 12/12 levels empty all stitches and slots;
-  minimum pairwise OKLab distance across palettes at least 0.104.
-- GitHub Actions: Python 25/25, Rust 61/61, Rustfmt and Clippy passed. All 12 shipped levels validated and solved by thread-tools. Android
-  smoke, screenshots, physical-device performance and production release remain
-  pending until CI and Android verification are actually performed.
-- Signed Android candidate built on main (ARM64 + x86_64; production v2
-  signature and previous signer match). Emulator upgraded v0.13.0 and
-  executed all 72 solver moves. First smoke attempt's victory detector
-  misidentified the empty rack while the last spool was still winding.
-  Corrected it to require restored embroidery and the visible result
-  button in the same captured frame, and to wait for the automatic
-  map transition. Added three Python tests (28 total). Release remains
-  gated on a complete successful smoke run.
+- [x] Implement the read-only progress map, first-unfinished Play, RU/EN
+  settings, and transition to the next level after the victory display.
+- [x] Add empty spools with colored flanges and a neutral core, growing yarn,
+  distinct cell depth and distributed queue holes.
+- [x] Share the global scan between the solver and client. Preserve revision-four
+  geometry and scheduling for started saves.
+- [x] Validate and solve all 12 levels. Check authored witnesses and OKLab
+  separation (minimum 0.095). Python regression tests cover all 12 levels.
+- [x] [Release workflow](https://github.com/rkfsociety/ThreadBloom/actions/runs/52253933341)
+  passed Rust formatting, tests, Clippy, Android ARM64 Clippy, signed APK
+  verification and Android emulator smoke, including the upgrade and victory.
+- [x] Reviewed Android screenshots of the map, locked cells, holes, flights
+  and winding. Published v0.14.0 with one verified APK and pruned older
+  semantic-version releases and tags.
+- [ ] Verify sustained frame pacing, thermal behavior and upgrade on physical
+  devices. The software-rendered CI emulator measured 251.41 ms mean over
+  32 animated frames and 32,531 KiB PSS for the dense scene. These measurements
+  do not establish physical-device performance.

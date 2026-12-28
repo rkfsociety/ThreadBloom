@@ -5,8 +5,8 @@ from collections import Counter
 from pathlib import Path
 import math
 
-NAMES = ["bloom", "leaf", "star", "butterfly", "harbor", "lantern",
-         "koi", "garden", "moonrise", "mushroom", "sailfish", "orchid"]
+NAMES = sorted(path.stem for path in Path("assets/levels").glob("*.json"))
+
 
 def oklab(rgb):
     r,g,b = [(v/255/12.92 if v/255 <= .04045 else ((v/255+.055)/1.055)**2.4)
@@ -29,6 +29,7 @@ def palette_distance(palette):
 
 class CampaignRevisionFive(unittest.TestCase):
     def test_all_witnesses(self):
+        self.assertEqual(len(NAMES), 12)
         for name in NAMES:
             with self.subTest(name=name):
                 current = json.loads(Path(f"assets/levels/{name}.json").read_text())

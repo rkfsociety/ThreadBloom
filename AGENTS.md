@@ -60,3 +60,7 @@
 - Validate Android menu scrolling, the actual winding frames, locked/available
   cells and queue counters before publishing. Retain the prior signed release
   until the new APK and digest are verified.
+
+- v0.14.0 was published after the signed APK and Android smoke passed in
+  run 52253933341. Keep physical-device performance acceptance separate from
+  emulator results. Verify all 12 campaign levels in regression tests.
