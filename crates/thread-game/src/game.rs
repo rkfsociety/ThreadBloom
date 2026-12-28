@@ -290,10 +290,8 @@ impl Game {
             return;
         }
         if self.state.won() {
-            if self.animation.is_none() && nx.abs() < 0.55 {
-                if (-0.63..-0.35).contains(&ny) {
-                    self.open_map(true);
-                }
+            if self.animation.is_none() && nx.abs() < 0.55 && (-0.63..-0.35).contains(&ny) {
+                self.open_map(true);
             }
             return;
         }
@@ -652,6 +650,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
                     gpu.detach();
                 }
                 app.game.taps.clear();
+                app.game.map_drag = None;
                 app.last_frame = None;
                 active = false;
             }
@@ -677,6 +676,7 @@ pub fn run(android_app: android_activity::AndroidApp) {
                 app.game.persist();
                 active = false;
                 app.game.taps.clear();
+                app.game.map_drag = None;
                 app.last_frame = None;
             }
             PollEvent::Main(MainEvent::ConfigChanged { .. }) => {

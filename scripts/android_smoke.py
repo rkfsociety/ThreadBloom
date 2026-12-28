@@ -357,7 +357,15 @@ def play_bloom():
         stable_since = None
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            frame = capture()[120*2880:1390*2880]
+            pixels = capture()
+            # Victory now automatically returns to the progress map. Capture
+            # the result as soon as the modal is visible, before it transitions.
+            if move + 1 == len(order):
+                samples = [pixels[i:i+3] for y in range(828, 848, 4)
+                           for x in range(150, 570, 4) for i in [4*(y*720+x)]]
+                if max(samples.count(c) for c in set(samples)) / len(samples) > 0.85:
+                    break
+            frame = pixels[120*2880:1390*2880]
             now = time.monotonic()
             if frame != before and frame == last:
                 if stable_since is not None and now - stable_since >= 2:
