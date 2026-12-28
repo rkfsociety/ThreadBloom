@@ -34,6 +34,19 @@ struct Vertex {
     out.pattern = input.shape.w;
     return out;
 }
+fn ellipse(p: vec2<f32>, radii: vec2<f32>) -> f32 {
+    let d = length(p/radii);
+    return 1.-smoothstep(0.91,1.04,d);
+}
+fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
+    let q = p/scale;
+    let r = length(q);
+    let angle = atan2(q.y,q.x);
+    let boundary = 0.73+0.18*cos(angle*5.);
+    let mask = 1.-smoothstep(boundary-0.035,boundary+0.035,r);
+    let rib = 0.07*cos(r*68.+angle*3.);
+    return vec2(mask,0.77+0.24*(1.-r)+rib+0.10*cos(angle*5.));
+}
 @fragment fn fragment(in: Vertex) -> @location(0) vec4<f32> {
     let p = in.uv;
     var c = in.color.rgb;
@@ -43,6 +56,33 @@ struct Vertex {
         let uv = (tile + vec2((p.x+1.)*40., (1.-p.y)*48.)) / vec2(1280.,1056.);
         let alpha = textureSampleLevel(ui_font, ui_sampler, uv, 0.).r;
         return vec4(c, alpha);
+    } else if in.kind > 21.5 {
+        let q = vec2(p.x+0.05,p.y);
+        let tick = select(abs(q.y+0.15+q.x),abs(q.y+0.12-q.x*0.9),q.x > -0.02);
+        let mask = (1.-smoothstep(0.065,0.13,tick))*(1.-smoothstep(0.64,0.82,length(q)));
+        return vec4(c,mask);
+    } else if in.kind > 20.5 {
+        let arch = abs(length(vec2(p.x,p.y-0.22))-0.42);
+        let bow = (1.-smoothstep(0.08,0.14,arch))*smoothstep(-0.08,0.07,p.y);
+        let body = 1.-smoothstep(0.45,0.55,max(abs(p.x),abs(p.y+0.30)));
+        let hole = ellipse(p+vec2(0.,0.24),vec2(0.09,0.15));
+        return vec4(c,max(bow,body)*(1.-hole));
+    } else if in.kind > 19.5 {
+        // A single, hand-stitched horizontal vine beneath the Home actions.
+        let bend = p.y-0.23*sin(p.x*3.0);
+        let stem = (1.-smoothstep(0.025,0.065,abs(bend)))*(1.-smoothstep(0.84,0.98,abs(p.x)));
+        var foliage = 0.;
+        var sheen = 0.;
+        for (var i = 0; i < 5; i += 1) {
+            let x = -0.68+f32(i)*0.34;
+            let sign = select(-1.,1.,i%2==0);
+            let q = vec2(p.x-x,p.y-0.23*sin(x*3.)-sign*0.25);
+            let l = ellipse(vec2(q.x+q.y*0.34*sign,q.y),vec2(0.23,0.22));
+            foliage = max(foliage,l);
+            sheen = max(sheen,l*(1.-smoothstep(0.025,0.055,abs(q.y+q.x*sign*1.1))));
+        }
+        let shade = 0.69+0.19*p.y+0.12*sheen+0.055*cos(p.x*85.+p.y*52.);
+        return vec4(c*shade,in.color.a*max(stem,foliage));
     } else if in.kind > 18.5 {
         let grain = cos(p.x*125.+p.y*9.);
         let bevel = smoothstep(0.975,1.,max(abs(p.x),abs(p.y)));
@@ -63,20 +103,30 @@ struct Vertex {
                         1.-smoothstep(0.06,0.09,b.x+b.y*1.6));
         return vec4(c, in.color.a*max(moon,stars));
     } else if in.kind > 15.5 {
-        // Original embroidery-hoop emblem: layered brass, linen and silk petals.
+        // Original ThreadBloom hoop: a diagonal botanical branch with
+        // three plied-silk blossoms over fine natural canvas.
         let r = length(p);
         let hoop = smoothstep(0.80,0.83,r)*(1.-smoothstep(0.94,0.97,r));
         let linen = 1.-smoothstep(0.80,0.83,r);
         let angle = atan2(p.y,p.x);
-        let petal = 0.48 + 0.23*cos(6.*angle);
-        let flower = (1.-smoothstep(petal-0.018,petal+0.018,r))*smoothstep(0.10,0.14,r);
-        let fiber = 0.08*cos(68.*r+4.*angle);
-        let rose = c*(0.66 + 0.30*(1.-r) + 0.15*cos(6.*angle) + fiber);
-        let fabric = vec3(0.95,0.88,0.77) * (0.97+0.025*cos(p.x*145.)*cos(p.y*145.));
-        let center = 1.-smoothstep(0.13,0.15,r);
-        var col = mix(fabric,rose,flower);
-        col = mix(col,vec3(0.73,0.43,0.13)*(0.86+0.12*cos(angle*15.)),center);
-        col = mix(col,vec3(0.58,0.36,0.17)*(0.87+0.14*p.y+0.08*cos(r*170.)),hoop);
+        let fabric = vec3(0.95,0.88,0.77)*(0.97+0.025*cos(p.x*145.)*cos(p.y*145.));
+        let stem_x = 0.58*p.y + 0.05*sin(p.y*4.);
+        let stem = (1.-smoothstep(0.016,0.034,abs(p.x-stem_x)))*(1.-smoothstep(0.55,0.67,abs(p.y)));
+        let leaf1 = ellipse(vec2(p.x+0.30+0.45*(p.y+0.26),p.y+0.26),vec2(0.23,0.12));
+        let leaf2 = ellipse(vec2(p.x-0.27-0.5*(p.y+0.18),p.y+0.18),vec2(0.19,0.12));
+        let leaf3 = ellipse(vec2(p.x+0.21+0.4*(p.y-0.14),p.y-0.14),vec2(0.16,0.11));
+        let foliage = max(stem,max(leaf1,max(leaf2,leaf3)));
+        var col = mix(fabric,vec3(0.25,0.43,0.17)*(0.87+0.1*cos(p.x*92.+p.y*48.)),foliage);
+        let big = blossom(p-vec2(0.30,0.40),0.28);
+        let mid = blossom(p-vec2(-0.15,0.18),0.22);
+        let small = blossom(p-vec2(0.25,-0.05),0.16);
+        col = mix(col,c*big.y,big.x);
+        col = mix(col,c*mid.y*1.12,mid.x);
+        col = mix(col,c*small.y*1.20,small.x);
+        let center = max(ellipse(p-vec2(0.30,0.40),vec2(0.055)),max(
+            ellipse(p-vec2(-0.15,0.18),vec2(0.047)),ellipse(p-vec2(0.25,-0.05),vec2(0.034))));
+        col = mix(col,vec3(0.77,0.46,0.13),center);
+        col = mix(col,vec3(0.58,0.36,0.17)*(0.87+0.14*p.y+0.08*cos(r*170.+angle)),hoop);
         return vec4(col,max(hoop,linen));
     } else if in.kind > 13.5 && in.kind < 14.5 {
         // Three tapering embroidery waves, instead of a filled decorative oval.
@@ -149,7 +199,7 @@ struct Vertex {
             let rim = smoothstep(0.74,0.98,max(abs(p.x),abs(p.y)));
             c *= 0.97 - rim*(0.17+0.09*p.y) - 0.06*p.y;
         } else {
-            c *= 1.+0.025*p.y-0.07*smoothstep(0.09,0.18,edge);
+            c *= 0.98+0.055*p.y-0.095*smoothstep(0.09,0.18,edge);
             if p.y>0.84 {c+=vec3(0.025);}
         }
     }

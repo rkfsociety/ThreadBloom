@@ -204,3 +204,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   bucket, worst, over-budget count) and memory separately from host timings.
 - [ ] Verify sustained 60 FPS, thermal behavior, visual quality and progress
   upgrade on physical Android hardware. Do not mark accepted from CI alone.
+- [x] Independently rendered 720×1440 Home, Settings, Levels, Butterfly
+  gameplay, and five animation frames using the actual wgpu/WGSL pipelines
+  with a temporary offscreen Mesa llvmpipe harness (not Android). Review
+  identified missing small-scale yarn ridges, oversized exposed wooden
+  spindle, clipped corner decoration and underused picker space. Reduced
+  tilt and aperture, increased initial visible cotton coverage, lowered
+  wrap spatial frequency, enlarged previews, added lock/completion marks,
+  and replaced the emblem with an original embroidered botanical branch.
+  Re-rendered the revised screens and checked their alignment and readability.

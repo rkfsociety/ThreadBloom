@@ -16,7 +16,7 @@ struct VertexOut {
     @location(5) local: vec3<f32>,
 };
 fn rotate(p: vec3<f32>) -> vec3<f32> {
-    let a = -0.61;
+    let a = -0.37;
     let b = 0.06;
     let q = vec3(p.x, p.y*cos(a)-p.z*sin(a), p.y*sin(a)+p.z*cos(a));
     return vec3(q.x*cos(b)+q.z*sin(b), q.y, -q.x*sin(b)+q.z*cos(b));
@@ -49,25 +49,26 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let n = normalize(v.normal);
     let key = max(dot(n, vec3(-0.38,0.62,-0.69)), 0.);
     let fill = max(dot(n, vec3(0.75,0.20,-0.63)), 0.);
-    let light = 0.61 + 0.34*key + 0.12*fill;
+    let light = 0.48 + 0.43*key + 0.13*fill;
     let radius = length(v.local.xz);
     var color = v.tint.rgb;
     if v.material.x > 1.5 && v.material.x < 2.5 {
         color = vec3(0.22,0.13,0.07);
     } else if v.material.x < 0.5 {
-        let phase = radius*100.+v.local.x*13.;
+        let phase = radius*44.+v.local.x*9.;
         let grain = cos(phase)*(1.-smoothstep(0.8,3.8,fwidth(phase)));
-        color = vec3(0.74,0.52,0.31)*(0.93+0.074*grain);
+        color = vec3(0.84,0.65,0.41)*(0.90+0.10*grain);
     } else {
         // Helical wraps and fine ply follow the rotating mesh. Filter fibers
         // below a pixel, preserving the broad yarn ridges at rack scale.
-        let phase = select(v.material.y*89.+v.local.x*5.,radius*125.,v.material.x > 2.5);
+        let phase = select(v.material.y*37.+v.local.x*3.,radius*65.,v.material.x > 2.5);
         let visibility = 1.-smoothstep(0.75,3.5,fwidth(phase));
         let ridge = 0.5+0.5*cos(phase);
-        let ply_phase = phase*1.8+v.local.z*56.;
+        let ply_phase = phase*2.7+v.local.z*35.;
         let ply = cos(ply_phase)*(1.-smoothstep(0.6,3.0,fwidth(ply_phase)));
-        let yarn = 0.94 + visibility*(0.22*(ridge-0.55)) + 0.07*ply;
-        color *= yarn * (0.97 + 0.06*key);
+        let yarn = 0.96 + visibility*(0.40*(ridge-0.55)) + 0.08*ply;
+        let edge_shadow = smoothstep(0.45,0.60,abs(v.material.y));
+        color *= yarn * (0.98 + 0.10*key - 0.16*edge_shadow);
     }
     return vec4(color * light, v.tint.a);
 }

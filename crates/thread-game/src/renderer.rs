@@ -79,7 +79,7 @@ pub(crate) struct Gpu {
     pub(crate) lost: Arc<AtomicBool>,
 }
 impl Gpu {
-    fn backdrop(instances: &mut Vec<Instance>, theme: &str, aspect: f32) {
+    fn backdrop(instances: &mut Vec<Instance>, theme: &str, aspect: f32, menu: bool) {
         // Original corner illustrations, not a repeating wallpaper. The warm
         // textile ground is neutral so neighboring yarn colors remain distinct.
         let (base, accent, motif) = match theme {
@@ -94,12 +94,17 @@ impl Gpu {
             shape: [9., 1., 1., 0.],
         });
         // Just two composed corner ornaments, clear of the board and controls.
-        for (x, y, orientation) in [(-0.88, 0.93, -1.), (0.88, -0.965, 1.)] {
-            let r = 0.085;
+        let r = if menu { 0.095 } else { 0.055 };
+        instances.push(Instance {
+            position: [-0.76, if menu { 0.89 } else { 0.925 }],
+            color: accent,
+            shape: [motif, r / aspect, r, -1.],
+        });
+        if menu {
             instances.push(Instance {
-                position: [x, y],
+                position: [0.76, -0.89],
                 color: accent,
-                shape: [motif, r / aspect, r, orientation],
+                shape: [motif, r / aspect, r, 1.],
             });
         }
     }
@@ -404,9 +409,9 @@ impl Gpu {
             [0.98, 0.95, 0.91, 1.]
         };
         instances.push(Instance {
-            position: [center[0], center[1] - 0.012],
-            color: [0.39, 0.25, 0.28, 0.18],
-            shape: [6., 0.73, 0.105, 0.],
+            position: [center[0], center[1] - 0.008],
+            color: [0.39, 0.25, 0.28, 0.19],
+            shape: [6., 0.73, 0.102, 0.],
         });
         instances.push(Instance {
             position: center,
@@ -496,6 +501,7 @@ impl Gpu {
                 &mut instances,
                 &level.theme,
                 self.config.width as f32 / self.config.height as f32,
+                false,
             );
             // A thin fabric edge and diffuse shadow, not a heavy wooden frame.
             instances.push(Instance {
@@ -601,7 +607,7 @@ impl Gpu {
                 self.spool_scratch.push(Instance {
                     position,
                     color,
-                    shape: play::spool_shape(id, scale, aspect, 0.55),
+                    shape: play::spool_shape(id, scale, aspect, 0.76),
                 });
             }
             for (i, spool) in state.slots.iter().enumerate() {
@@ -652,7 +658,7 @@ impl Gpu {
                     spool.color,
                     h,
                     aspect,
-                    0.55 + 0.45 * fill / spool.capacity as f32,
+                    0.76 + 0.24 * fill / spool.capacity as f32,
                 );
                 shape[0] += turn;
                 self.spool_scratch.push(Instance {
@@ -717,7 +723,7 @@ impl Gpu {
         }
         use play::{MenuAction, Screen};
         if screen != Screen::Playing {
-            Self::backdrop(&mut instances, "dawn", aspect);
+            Self::backdrop(&mut instances, "dawn", aspect, true);
             match screen {
                 Screen::Home => {
                     // A woven flower emblem anchors the title screen.
@@ -725,6 +731,11 @@ impl Gpu {
                         position: [0., 0.61],
                         color: [0.62, 0.21, 0.30, 1.],
                         shape: [16., 0.22 / aspect, 0.22, 0.],
+                    });
+                    instances.push(Instance {
+                        position: [0., -0.78],
+                        color: [0.34, 0.45, 0.24, 0.82],
+                        shape: [20., 0.53, 0.13, 0.],
                     });
                     self.label(
                         &mut instances,
@@ -791,14 +802,25 @@ impl Gpu {
                         } else {
                             [0.89, 0.86, 0.81, 1.]
                         },
-                        shape: [6., 0.43, 0.15, 0.],
+                        shape: [6., 0.43, 0.195, 0.],
                     });
-                    let r = 0.108_f32.min(0.30 * aspect);
+                    let r = 0.135_f32.min(0.37 * aspect);
                     instances.push(Instance {
-                        position: [x, y + 0.035],
+                        position: [x, y + 0.042],
                         color: [1., 1., 1., 1.],
                         shape: [18., r / aspect, r, i as f32],
                     });
+                    if !unlocked || progress.completed.contains(&i) {
+                        instances.push(Instance {
+                            position: [x + 0.35, y + 0.145],
+                            color: if unlocked {
+                                [0.14, 0.39, 0.19, 1.]
+                            } else {
+                                [0.28, 0.24, 0.23, 1.]
+                            },
+                            shape: [if unlocked { 22. } else { 21. }, 0.026 / aspect, 0.026, 0.],
+                        });
+                    }
                     let names = if russian {
                         [
                             "Цветок",
@@ -833,7 +855,7 @@ impl Gpu {
                     self.label(
                         &mut instances,
                         names[i],
-                        [x, y - 0.105],
+                        [x, y - 0.15],
                         0.027_f32.min(aspect * 0.07),
                         aspect,
                     );

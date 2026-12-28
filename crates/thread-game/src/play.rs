@@ -145,14 +145,14 @@ pub fn menu_page_hit(x: f32, y: f32) -> Option<i32> {
 pub fn menu_cell(i: usize) -> [f32; 2] {
     [
         if i.is_multiple_of(2) { -0.48 } else { 0.48 },
-        0.52 - (i / 2) as f32 * 0.33,
+        0.49 - (i / 2) as f32 * 0.42,
     ]
 }
 
 pub fn menu_hit(count: usize, x: f32, y: f32) -> Option<usize> {
     (0..count).find(|&i| {
         let [cx, cy] = menu_cell(i);
-        (x - cx).abs() < 0.43 && (y - cy).abs() < 0.15
+        (x - cx).abs() < 0.43 && (y - cy).abs() < 0.195
     })
 }
 

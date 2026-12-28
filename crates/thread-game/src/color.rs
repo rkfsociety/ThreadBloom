@@ -17,7 +17,7 @@ pub(crate) fn art_rgb(c: u32) -> [f32; 4] {
     }
     let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let channel = |v: f32| {
-        let v = (luma + (v - luma) * 1.15).clamp(0., 1.);
+        let v = (luma + (v - luma) * 1.24).clamp(0., 1.);
         v * v
     };
     [channel(r), channel(g), channel(b), 1.]
