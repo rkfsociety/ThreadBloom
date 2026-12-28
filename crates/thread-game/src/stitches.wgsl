@@ -205,7 +205,7 @@ fn weave(pixel: vec2<f32>) -> f32 {
         let d = length(p);
         if d > 1. { discard; }
         let ring = smoothstep(0.78, 0.84, d);
-        let grain = 0.25 * cos(atan2(p.y, p.x) * 24.+d*15.);
+        let grain = 0.09 * cos(atan2(p.y, p.x) * 24.+d*15.);
         c = mix(vec3(0.11,0.018,0.013)*pow(0.81-0.65*p.y,2.), c*(0.9+grain+0.12*p.y), ring);
     } else if in.kind > 8.5 {
         // The small decorative motifs are drawn separately, at their own size.
@@ -221,9 +221,9 @@ fn weave(pixel: vec2<f32>) -> f32 {
             if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
         } else if in.kind>6.5 {
             let lip = smoothstep(0.10,0.17,edge);
-            let suede = 0.026*sin(in.clip.x*2.7+sin(in.clip.y*1.7)*7.);
+            let suede = 0.009*sin(in.clip.x*2.7+sin(in.clip.y*1.7)*7.);
             c *= 0.99 + suede - (0.49+0.23*p.y)*smoothstep(-0.2,0.16,edge);
-            c += lip*vec3(0.27,0.16,0.09)*(1.-p.y);
+            c += lip*vec3(0.10,0.055,0.025)*(1.-p.y);
         } else {
             c *= 0.98+0.055*p.y-0.095*smoothstep(0.09,0.18,edge);
             if p.y>0.84 {c+=vec3(0.025);}

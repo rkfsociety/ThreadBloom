@@ -32,7 +32,7 @@ pub(crate) fn patch(
 
 pub(crate) fn panel(out: &mut Vec<Instance>, y: f32, w: f32, h: f32, aspect: f32) {
     patch(out, [0., y], [w, h], WALNUT, 8.);
-    patch(out, [0., y], [w - 0.014 / aspect, h - 0.014], LINEN, 24.);
+    patch(out, [0., y], [w - 0.009 / aspect, h - 0.009], LINEN, 24.);
 }
 
 pub(crate) fn backdrop(instances: &mut Vec<Instance>) {
@@ -177,9 +177,47 @@ pub(crate) fn home(
     }
 }
 
+pub(crate) fn canvas(
+    out: &mut Vec<Instance>,
+    center: [f32; 2],
+    size: [f32; 2],
+    aspect: f32,
+    side: usize,
+) {
+    patch(
+        out,
+        center,
+        [size[0] + 0.012 / aspect, size[1] + 0.012],
+        WALNUT,
+        8.,
+    );
+    // The final instance uses the board pipeline, including its matte ground.
+    out.push(Instance {
+        position: center,
+        color: [0.033, 0.034, 0.036, 1.],
+        shape: [0., size[0], size[1], side as f32],
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matte_ground_matches_square_board_inside_even_rim() {
+        for aspect in [360. / 640., 720. / 1600., 720. / 1440.] {
+            let (center, size) = play::layout(aspect);
+            let mut layers = Vec::new();
+            canvas(&mut layers, center, size, aspect, 128);
+            let [rim, ground] = layers[..] else {
+                panic!("expected two layers")
+            };
+            assert_eq!(ground.position, center);
+            assert_eq!(ground.shape, [0., size[0], size[1], 128.]);
+            assert!((rim.shape[1] * aspect - rim.shape[2]).abs() < 1e-6);
+            assert!(ground.color[..3].iter().all(|&v| (0.03..0.04).contains(&v)));
+        }
+    }
+
     #[test]
     fn only_play_and_its_shadow_and_glyphs_pulse() {
         for aspect in [0.4, 0.45, 0.5625] {

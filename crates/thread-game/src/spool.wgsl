@@ -49,7 +49,7 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let n = normalize(v.normal);
     let key = max(dot(n, vec3(-0.38,0.62,-0.69)), 0.);
     let fill = max(dot(n, vec3(0.75,0.20,-0.63)), 0.);
-    let light = 0.37 + 0.73*key + 0.13*fill;
+    let light = 0.28 + 0.91*key + 0.12*fill;
     let radius = length(v.local.xz);
     var color = v.tint.rgb;
     if v.material.x > 1.5 && v.material.x < 2.5 {
@@ -63,8 +63,8 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         // The spool flanges identify the stitch color even when empty.
         let gloss = pow(max(0.,dot(n,normalize(vec3(-0.26,0.62,-0.83)))),12.);
         let bevel = smoothstep(0.65,0.735,radius);
-        color = v.tint.rgb*(1.12-0.29*bevel)+vec3(0.68,0.46,0.31)*gloss;
-        color += vec3(0.19,0.14,0.10)*smoothstep(0.68,0.73,radius)*key;
+        color = v.tint.rgb*(1.12-0.29*bevel)+vec3(0.34,0.26,0.21)*gloss;
+        color += vec3(0.13,0.09,0.06)*smoothstep(0.68,0.73,radius)*key;
     } else {
         // Helical wraps and fine ply follow the rotating mesh. Filter fibers
         // below a pixel, preserving the broad yarn ridges at rack scale.
@@ -73,7 +73,7 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         let ridge = 0.5+0.5*cos(phase);
         let ply_phase = phase*2.7+v.local.z*35.;
         let ply = cos(ply_phase)*(1.-smoothstep(0.6,3.0,fwidth(ply_phase)));
-        let yarn = 0.96 + visibility*(0.72*(ridge-0.55)) + 0.08*ply;
+        let yarn = 0.96 + visibility*(0.52*(ridge-0.50)) + 0.035*ply;
         let edge_shadow = smoothstep(0.45,0.60,abs(v.material.y));
         color *= yarn * (0.98 + 0.10*key - 0.16*edge_shadow);
     }

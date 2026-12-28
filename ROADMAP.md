@@ -266,3 +266,14 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [ ] Integrate individually approved illustrations as they arrive.
 - [ ] Inspect Android captures of both pulse extremes, settings, results,
   flight and winding. Measure frame pacing and memory on a physical device.
+
+## v0.15.2 — gameplay readability
+
+- [x] Verify the signed v0.15.1 release in Actions run 52392417527.
+  Detect victory from restored embroidery, linen and the honey button.
+- [x] Draw neutral matte gaps and both strands in the board shader. Reduce
+  rim width, fibre noise and flange glare. Preserve square geometry.
+- [x] Distinguish open sockets, locked spools and empty recesses. Remove
+  the unlock flash and its redraw timer. Keep queue counts separate.
+- [x] Check 62 Rust tests, 30 Python tests, formatting and Clippy locally.
+- [ ] Measure sustained frame pacing and touch comfort on a physical phone.

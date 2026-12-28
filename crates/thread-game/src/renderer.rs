@@ -44,7 +44,6 @@ pub(crate) struct Scene<'a> {
     pub(crate) screen: play::Screen,
     pub(crate) progress: &'a progress::Progress,
     pub(crate) map_clock: f32,
-    pub(crate) unlock_flash: &'a [f32],
     pub(crate) transition: f32,
     pub(crate) completion: Option<bool>,
     pub(crate) celebration: Option<f32>,
@@ -294,7 +293,6 @@ impl Gpu {
             screen,
             progress,
             map_clock,
-            unlock_flash,
             transition,
             completion,
             celebration,
@@ -310,31 +308,20 @@ impl Gpu {
         self.spool_scratch.clear();
         backdrop(&mut instances);
         if screen == play::Screen::Playing {
-            panel(
-                &mut instances,
-                center[1],
-                size[0] + 0.031 / aspect,
-                size[1] + 0.031,
-                aspect,
-            );
-            patch(&mut instances, [0., -0.537], [0.966, 0.408], WALNUT, 8.);
+            patch(&mut instances, [0., -0.537], [0.947, 0.396], WALNUT, 8.);
             let [dx, dy] = play::cell(level);
             patch(
                 &mut instances,
                 [0., -0.033],
-                [dx * level.slots as f32 * 0.5 + 0.02, dy * 0.5 + 0.01],
+                [dx * level.slots as f32 * 0.5 + 0.012, dy * 0.5 + 0.006],
                 WALNUT,
                 8.,
             );
             icon(&mut instances, [0.83, 0.914], aspect, false);
             // All picture sizes use one textured quad. The control row preserves
             // per-column gravity and winding without thousands of GPU instances.
-            board_index = Some(instances.len() as u32);
-            instances.push(Instance {
-                position: center,
-                color: [1.; 4],
-                shape: [0., size[0], size[1], level.side() as f32],
-            });
+            crate::ui::canvas(&mut instances, center, size, aspect, level.side());
+            board_index = Some(instances.len() as u32 - 1);
             self.board.update(
                 &self.queue,
                 crate::board::BoardScene {
@@ -360,24 +347,23 @@ impl Gpu {
                 let unlocked = state.unlocked(level, i);
                 instances.push(Instance {
                     position,
-                    color: if unlocked {
+                    color: if state.extracted[i] >= level.rack_count(i) {
+                        [0.026, 0.015, 0.012, 1.]
+                    } else if unlocked {
                         [1., 0.63, 0.38, 1.]
                     } else {
-                        [0.125, 0.054, 0.038, 1.]
+                        [0.085, 0.052, 0.048, 1.]
                     },
                     shape: play::socket(level),
                 });
-                if let Some(&flash) = unlock_flash.get(i).filter(|&&t| t > 0.) {
-                    instances.push(Instance {
-                        position,
-                        color: [0.98, 0.95, 0.65, (flash / 0.32) * 0.40],
-                        shape: [6., dx * 0.465, dy * 0.45, 0.],
-                    });
-                }
                 if queued && state.extracted[i] < level.rack_count(i) {
                     instances.push(Instance {
                         position,
-                        color: [0.95, 0.68, 0.4, 1.],
+                        color: if unlocked {
+                            [0.95, 0.68, 0.4, 1.]
+                        } else {
+                            WALNUT
+                        },
                         shape: [10., dy * 0.49 / aspect, dy * 0.49, 0.],
                     });
                 }
@@ -395,7 +381,7 @@ impl Gpu {
                 let mut color = art_rgb(level.palette[id as usize]);
                 if !unlocked {
                     for channel in &mut color[..3] {
-                        *channel *= 0.58;
+                        *channel *= 0.44;
                     }
                 }
                 self.spool_scratch.push(Instance {
@@ -624,9 +610,23 @@ impl Gpu {
         if badge_start > spool_start {
             let [dx, dy] = play::cell(level);
             for (i, &depth) in state.extracted.iter().enumerate() {
-                if level.rack_count(i) > 1 && depth < level.rack_count(i) {
-                    let position = play::rack(level, i);
-
+                if depth >= level.rack_count(i) {
+                    continue;
+                }
+                let position = play::rack(level, i);
+                if !state.unlocked(level, i) {
+                    let r = (dx * aspect).min(dy) * 0.18;
+                    let badge = [position[0] - dx * 0.30, position[1] + dy * 0.30];
+                    patch(
+                        &mut instances,
+                        badge,
+                        [r / aspect, r],
+                        [0.036, 0.016, 0.012, 1.],
+                        6.,
+                    );
+                    patch(&mut instances, badge, [r / aspect, r], LINEN, 21.);
+                }
+                if level.rack_count(i) > 1 {
                     let remaining = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
                         [level.rack_count(i) - state.extracted[i]];
                     let badge = [position[0] + dx * 0.32, position[1] + dy * 0.33];

@@ -24,7 +24,6 @@ struct Game {
     screen: play::Screen,
     return_screen: play::Screen,
     map_clock: f32,
-    unlock_flash: Vec<f32>,
     victory_elapsed: f32,
     transition: f32,
     save_elapsed: f32,
@@ -56,7 +55,6 @@ impl Game {
             screen: play::Screen::Home,
             return_screen: play::Screen::Home,
             map_clock: 0.,
-            unlock_flash: Vec::new(),
             victory_elapsed: 0.,
             transition: 0.,
             save_elapsed: 0.,
@@ -101,7 +99,6 @@ impl Game {
             self.progress.moves = self.progress.saved_moves.remove(&index).unwrap_or_default();
             self.progress.actions = self.progress.saved_actions.remove(&index);
         }
-        self.unlock_flash.clear();
         self.victory_elapsed = 0.;
         self.transition = 0.65;
         self.level = self.progress.level(index);
@@ -120,7 +117,6 @@ impl Game {
         self.redraw();
     }
     fn reset(&mut self) {
-        self.unlock_flash.clear();
         self.victory_elapsed = 0.;
         self.transition = 0.;
         self.state = State::new(&self.level);
@@ -134,7 +130,6 @@ impl Game {
     }
     fn undo(&mut self) {
         if let Some(state) = self.history.pop() {
-            self.unlock_flash.clear();
             self.transition = 0.;
             self.state = state;
             self.animation.resume(&self.state);
@@ -156,10 +151,7 @@ impl Game {
     }
     fn transient(&self) -> bool {
         self.screen == play::Screen::Home
-            || (self.screen == play::Screen::Playing
-                && (self.transition > 0.
-                    || self.unlock_flash.iter().any(|&t| t > 0.)
-                    || (self.state.won())))
+            || (self.screen == play::Screen::Playing && (self.transition > 0. || self.state.won()))
     }
     fn redraw(&self) {
         if let Some(gpu) = &self.gpu {
@@ -257,13 +249,6 @@ impl Game {
             self.transition = 0.;
             let before = self.state.clone();
             if let Some(animation) = Animation::begin(&mut self.state, &self.level, i) {
-                self.unlock_flash.resize(self.level.rack.len(), 0.);
-                for (cell, flash) in self.unlock_flash.iter_mut().enumerate() {
-                    if !before.unlocked(&self.level, cell) && self.state.unlocked(&self.level, cell)
-                    {
-                        *flash = 0.32;
-                    }
-                }
                 self.history.push(before);
                 self.progress.moves.push(i);
                 self.progress
@@ -284,9 +269,6 @@ impl Game {
             return;
         }
         self.save_elapsed += dt;
-        for flash in &mut self.unlock_flash {
-            *flash = (*flash - dt).max(0.);
-        }
         self.transition = (self.transition - dt).max(0.);
         let Some(gpu) = &self.gpu else { return };
         let aspect = gpu.config.width as f32 / gpu.config.height as f32;
@@ -400,7 +382,6 @@ impl App {
                 screen: self.game.screen,
                 progress: &self.game.progress,
                 map_clock: self.game.map_clock,
-                unlock_flash: &self.game.unlock_flash,
                 transition: self.game.transition,
                 celebration,
                 completion: (self.game.state.won()
@@ -611,7 +592,6 @@ mod tests {
             screen: play::Screen::Home,
             return_screen: play::Screen::Home,
             map_clock: 0.,
-            unlock_flash: Vec::new(),
             victory_elapsed: 0.,
             transition: 0.,
             save_elapsed: 0.,

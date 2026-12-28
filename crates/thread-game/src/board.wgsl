@@ -7,6 +7,7 @@ struct Instance {
 struct Vertex {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(2) @interpolate(flat) ground: vec4<f32>,
     @location(1) @interpolate(flat) side: f32,
 };
 @vertex fn vertex(v: Instance, @builtin(vertex_index) index: u32) -> Vertex {
@@ -16,6 +17,7 @@ struct Vertex {
     var out: Vertex;
     out.clip = vec4(v.center + p*v.shape.yz, 0., 1.);
     out.uv = vec2((p.x+1.)*0.5, (1.-p.y)*0.5);
+    out.ground = v.color;
     out.side = v.shape.w;
     return out;
 }
@@ -30,13 +32,13 @@ struct Vertex {
     let control = textureLoad(board, vec2(x,128), 0);
     let cell = vec2(grid.x, grid.y + control.r);
     let y = i32(floor(cell.y));
-    if y >= side { discard; }
+    if y >= side { return v.ground; }
     let texel = textureLoad(board, vec2(x,y), 0);
-    if texel.a < 0.5 { discard; }
+    if texel.a < 0.5 { return v.ground; }
     var p = fract(cell)*2.-1.;
     if i32(round(control.g*255.)) == y+1 {
         p /= max(control.b, 0.001);
-        if max(abs(p.x),abs(p.y)) > 1. { discard; }
+        if max(abs(p.x),abs(p.y)) > 1. { return v.ground; }
     }
     // Two diagonally plied cotton bundles form a soft embroidered cross.
     // The local fibers have a matte diffuse response, not white bead highlights.
@@ -47,13 +49,16 @@ struct Vertex {
     let ta = 1.-smoothstep(0.72,1.0,da);
     let tb = 1.-smoothstep(0.72,1.0,db);
     let relief = 1.-smoothstep(0.30,1.15,footprint);
-    let lower = 0.36 + 0.81*max(0.,1.-db*db);
-    let upper = 0.39 + 0.86*max(0.,1.-da*da) - 0.09*a.y;
+    let lower = 0.29 + 0.90*max(0.,1.-db*db);
+    let upper = 0.32 + 1.01*max(0.,1.-da*da) - 0.09*a.y;
     let detail = 1.-smoothstep(0.12,0.65,footprint);
-    let fibers = detail*(0.065*cos(a.x*38.+a.y*10.) + 0.035*cos(a.x*67.-a.y*17.));
-    let braid = mix(mix(0.31,lower,tb),upper+fibers,ta);
+    let fibers = detail*(0.043*cos(a.x*33.+a.y*10.));
+    let braid = mix(mix(0.,lower,tb),upper+fibers,ta);
     let sheen = mix(tb*0.7*max(0.,1.-abs(b.y+0.13)*3.),
                     max(0.,1.-abs(a.y+0.14)*3.),ta);
-    let inset = 1.-0.44*smoothstep(0.063,0.115,rim);
-    return vec4(inset*texel.rgb*mix(1.,braid,relief)+vec3(0.16,0.13,0.10)*sheen*relief,1.);
+    let inset = 1.-0.18*smoothstep(0.063,0.115,rim);
+    // Fade the gaps with the relief as individual strands become subpixel.
+    let gap = (1.-ta)*(1.-tb)*relief;
+    let yarn = inset*texel.rgb*mix(1.,braid,relief)+vec3(0.085,0.078,0.07)*sheen*relief;
+    return vec4(yarn + gap*v.ground.rgb,1.);
 }
