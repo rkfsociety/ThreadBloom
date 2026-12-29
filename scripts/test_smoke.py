@@ -19,7 +19,7 @@ class SmokeWaitTests(unittest.TestCase):
         for y in range(1050, 1090, 4):
             for x in range(140, 230, 3):
                 i = 4 * (y * 720 + x)
-                frame[i:i+3] = bytes([250, 195, 110])
+                frame[i:i+3] = bytes([20, 89, 79])
         self.assertFalse(android_smoke.victory_visible(bytes(frame)))
         for y in range(873, 893, 4):
             for x in range(150, 570, 4):
