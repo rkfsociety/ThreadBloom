@@ -81,5 +81,5 @@
 ## ThreadBloom v0.15.4 · art direction
 
 - All visual work must follow [ART_STYLE.md](ART_STYLE.md), [ART_ASSETS.md](ART_ASSETS.md) and [ART_PROMPTS.md](ART_PROMPTS.md). These supersede earlier conflicting material and palette guidance. Use original artwork only, never existing references or fragments.
-- Cotton 01 is pending explicit project owner approval. Keep it in art/review/0.15.4 only. Do not integrate it into the game, tag or publish 0.15.4 before approval. Preserve mechanics and campaign.
+- The owner preliminarily approved Cotton 01 palette, materials and lighting. Final screen approval is pending. Use symbol-free wells, full spool chroma and one rigid body with independent winding. Keep it in art/review/0.15.4 only. Do not integrate it into the game, tag or publish 0.15.4 before approval. Preserve mechanics and campaign.
 - Only the project owner's explicit consent permits changing the approved style, including its base prompt, palette, materials and geometry. Record the decision and scope before making changes.

@@ -289,3 +289,6 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Document Cotton 01 and verify dimensions, alpha and reduced preview of 16 independent sprites.
 - [ ] Obtain explicit owner approval before rollout or release. Android presentation remains unchanged.
+
+- [x] Preliminary Cotton 01 direction approved. Review separate wraps, symbol-free sockets, square tunnel, alpha edges and offline 720×1600 screens at 48, 64 and 128 cells per side.
+- [ ] Verify on Android with actual winding frames and device performance after approval for integration.
