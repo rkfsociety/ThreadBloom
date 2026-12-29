@@ -16,6 +16,11 @@ pub fn cell(level: &Level) -> [f32; 2] {
 pub fn spool_shape(_color: u32, scale: f32, aspect: f32, fill: f32) -> [f32; 4] {
     [0., scale / aspect, scale, fill.clamp(0., 1.)]
 }
+
+/// Include the partial segment at the live tip, but submit no future turns.
+pub fn yarn_segments(fill: f32, steps: u32) -> u32 {
+    (fill.clamp(0., 1.) * steps as f32).ceil() as u32
+}
 pub fn socket(level: &Level) -> [f32; 4] {
     let [dx, dy] = cell(level);
     [7., dx * 0.48, dy * 0.48, 0.]
@@ -602,6 +607,20 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn yarn_draw_includes_only_segments_up_to_the_live_tip() {
+        for steps in [320, 480] {
+            assert_eq!(yarn_segments(0., steps), 0);
+            assert_eq!(yarn_segments(1., steps), steps);
+            assert_eq!(yarn_segments(-1., steps), 0);
+            assert_eq!(yarn_segments(2., steps), steps);
+            assert_eq!(yarn_segments(0.5, steps), steps / 2);
+            assert_eq!(
+                yarn_segments(0.5 + 0.1 / steps as f32, steps),
+                steps / 2 + 1
+            );
+        }
+    }
     #[test]
     fn navigation_buttons_have_matching_hit_areas() {
         for screen in [Screen::Home, Screen::Pause, Screen::Settings] {

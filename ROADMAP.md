@@ -296,3 +296,12 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Integrate the approved spool only. Keep APK and gameplay evidence in CI artifacts. Publication requires manual approval.
 - [ ] Verify renderer-only emulator measurements separately from handset thermal and sustained performance tests.
+
+## Dynamic spool performance audit
+
+- [x] Reuse spool geometry, submit only visible yarn segments and cache spool
+  instance uploads. Preserve the approved body, winding rules and saves.
+- [x] Add an isolated baseline/optimized Android renderer comparison and
+  eight-spool video fixture. See [the audit](SPOOL_PERFORMANCE.md).
+- [ ] Verify sustained 60 FPS, memory and temperature on physical Android
+  hardware. SwiftShader measurements do not certify device performance.

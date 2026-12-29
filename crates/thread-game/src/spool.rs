@@ -9,6 +9,44 @@ struct Vertex {
     material: [f32; 2],
 }
 
+/// Spools use a separate instance stream so rotation is evaluated once per
+/// spool on the CPU, rather than once per vertex on the GPU.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Instance {
+    position: [f32; 2],
+    color: [f32; 4],
+    shape: [f32; 4],
+    rotation: [f32; 2],
+}
+
+impl Instance {
+    pub(crate) fn matches(&self, value: &crate::ui::Instance) -> bool {
+        self.position == value.position && self.color == value.color && self.shape == value.shape
+    }
+}
+
+impl From<crate::ui::Instance> for Instance {
+    fn from(value: crate::ui::Instance) -> Self {
+        let turns = value.shape[0] + 20. * value.shape[3];
+        let angle = (turns - turns.floor()) * std::f32::consts::TAU;
+        let (sin, cos) = if angle == 0. {
+            (0., 1.)
+        } else {
+            angle.sin_cos()
+        };
+        Self {
+            position: value.position,
+            color: value.color,
+            shape: value.shape,
+            rotation: [cos, sin],
+        }
+    }
+}
+
+/// Each segment has two strips of two triangles, or twelve indices.
+pub(crate) const YARN_INDICES_PER_STEP: u32 = 12;
+
 type DrawRanges = (std::ops::Range<u32>, std::ops::Range<u32>);
 
 pub struct Spools {
@@ -135,16 +173,18 @@ impl Spools {
                 indices.extend_from_slice(&[a, b, c, a, c, d]);
             }
             let split = indices.len() as u32;
-            // One continuous strip. The shader clamps its final segment to
-            // the live tip. No CPU geometry allocation during winding.
+            // One continuous strip. Store the radial direction in the mesh.
+            // The final partial segment is evaluated in the shader.
             let base = vertices.len() as u32;
             let steps = 20 * sides;
             for step in 0..=steps {
                 let t = step as f32 / steps as f32;
+                let angle = -std::f32::consts::FRAC_PI_2 - t * (20. * std::f32::consts::TAU);
+                let (sin, cos) = angle.sin_cos();
                 for edge in [-1., 0., 1.] {
                     vertices.push(Vertex {
                         position: [t, edge, 0.],
-                        normal: [0., 0., 0.],
+                        normal: [cos, 0., sin],
                         material: [1., edge],
                     });
                 }
@@ -186,9 +226,9 @@ impl Spools {
                         attributes: &wgpu::vertex_attr_array![3 => Float32x3, 4 => Float32x3, 5 => Float32x2],
                     },
                     wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<crate::renderer::Instance>() as u64,
+                        array_stride: std::mem::size_of::<Instance>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4],
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4, 6 => Float32x2],
                     },
                 ],
             },

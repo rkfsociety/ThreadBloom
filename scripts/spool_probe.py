@@ -1,78 +1,279 @@
-"""CI-only renderer stress fixture. Never place the probe in the signed test APK."""
+"""Build disposable Android renderer probes and measure them on the CI emulator.
+
+The production APK is built before this script and is never modified. The
+instrumented libraries are only for a separately re-signed emulator package.
+"""
 from pathlib import Path
+import os
+import select
 import subprocess
 import sys
 import time
 
 ROOT = Path("crates/thread-game/src")
-PROBE = """
-        if self.spool_scratch.len() >= 8 {
-            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-            static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let seconds = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
-            let phase = (seconds / 20.) as usize;
-            if phase < 3 {
-                let count = [1, 5, 8][phase];
-                let t = seconds % 20.;
-                for (i, item) in self.spool_scratch.iter_mut().rev().take(count).enumerate() {
-                    item.shape[3] = 0.02 + 0.98 * (seconds / 4. + i as f32 / 8.).fract();
-                }
-                if t >= 3. {
-                    let n = FRAMES.fetch_add(1, Ordering::Relaxed);
-                    if t >= 18. && n > 0 {
-                        let fps = n as f32 / (t - 3.);
-                        eprintln!("AtelierProbe count={count} frames={n} fps={fps:.2} mean_ms={:.2}", 1000. / fps);
+BASELINE = "0fb3d709720488fde962952cb82ce352e25b0bfa"
+FILES = ("renderer.rs", "spool.rs", "spool.wgsl")
+
+# The same scene and timing are used for both implementations. This is a
+# renderer fixture, not a gameplay replay. No probe code is in the shipped APK.
+PROBE = r"""
+#[derive(Clone, Copy, PartialEq)]
+enum ProbeMode { Hidden, Bare, Filled, Animated, Video }
+
+struct Probe {
+    start: std::time::Instant,
+    last: Option<std::time::Instant>,
+    phase: usize,
+    intervals: Vec<f64>,
+    cpu: Vec<f64>,
+    done: bool,
+}
+impl Probe {
+    fn new() -> Self {
+        Self { start: std::time::Instant::now(), last: None, phase: 0,
+            intervals: Vec::new(), cpu: Vec::new(), done: false }
+    }
+}
+const PROBE_PHASES: [(ProbeMode, usize, &str, f64); 11] = [
+    (ProbeMode::Hidden, 0, "hidden", 10.),
+    (ProbeMode::Bare, 1, "bare-1", 10.),
+    (ProbeMode::Bare, 5, "bare-5", 10.),
+    (ProbeMode::Bare, 8, "bare-8", 10.),
+    (ProbeMode::Filled, 1, "filled-1", 10.),
+    (ProbeMode::Filled, 5, "filled-5", 10.),
+    (ProbeMode::Filled, 8, "filled-8", 10.),
+    (ProbeMode::Animated, 1, "animated-1", 10.),
+    (ProbeMode::Animated, 5, "animated-5", 10.),
+    (ProbeMode::Animated, 8, "animated-8", 10.),
+    (ProbeMode::Video, 8, "video-8", 16.),
+];
+thread_local! {
+    static PROBE: std::cell::RefCell<Probe> = std::cell::RefCell::new(Probe::new());
+}
+fn probe_scene(out: &mut Vec<Instance>, ui: &mut Vec<Instance>, level: &Level, aspect: f32) {
+    PROBE.with(|cell| {
+        let mut p = cell.borrow_mut();
+        let now = std::time::Instant::now();
+        let mut elapsed = (now - p.start).as_secs_f64();
+        while p.phase < PROBE_PHASES.len() && elapsed >= PROBE_PHASES[p.phase].3 {
+            let (_, _, name, duration) = PROBE_PHASES[p.phase];
+            if !p.intervals.is_empty() {
+                let n = p.intervals.len();
+                let mean = p.intervals.iter().sum::<f64>() / n as f64;
+                let cpu = p.cpu.iter().sum::<f64>() / p.cpu.len().max(1) as f64;
+                p.intervals.sort_by(f64::total_cmp);
+                let p95 = p.intervals[((n * 95).div_ceil(100) - 1).min(n - 1)];
+                eprintln!("ThreadBloomProbe result={name} frames={n} fps={:.3} mean_ms={:.3} p95_ms={p95:.3} cpu_render_ms={cpu:.3}", 1000. / mean, mean);
+            }
+            p.intervals.clear();
+            p.cpu.clear();
+            p.last = None;
+            p.phase += 1;
+            p.start += std::time::Duration::from_secs_f64(duration);
+            elapsed = (now - p.start).as_secs_f64();
+        }
+        if p.phase == PROBE_PHASES.len() {
+            if !p.done { eprintln!("ThreadBloomProbe done"); p.done = true; }
+            return;
+        }
+        let (mode, count, name, _) = PROBE_PHASES[p.phase];
+        if p.last.is_none() {
+            eprintln!("ThreadBloomProbe phase={name}");
+        }
+        if let Some(last) = p.last {
+            if elapsed >= 2. && mode != ProbeMode::Video {
+                p.intervals.push((now - last).as_secs_f64() * 1000.);
+            }
+        }
+        p.last = Some(now);
+        out.clear();
+        let scale = play::spool_scale(level, aspect);
+        for i in 0..count {
+            let fill = match mode {
+                ProbeMode::Hidden | ProbeMode::Bare => 0.,
+                ProbeMode::Filled => 0.63,
+                ProbeMode::Animated | ProbeMode::Video =>
+                    0.02 + 0.96 * ((elapsed as f32 / 4. + i as f32 / 8.).fract()),
+            };
+            let id = (i % level.palette.len()) as u32;
+            out.push(Instance {
+                position: [(i as f32 + 0.5 - count as f32 * 0.5) * 1.86 / count as f32, -0.033],
+                color: art_rgb(level.palette[id as usize]),
+                shape: play::spool_shape(id, scale, aspect, fill),
+            });
+            if mode == ProbeMode::Video {
+                // Diagnostic strands use the same UI segment shader as the
+                // game. The fixture keeps eight tips visible for recording.
+                let (center, size) = play::layout(aspect);
+                let from = [center[0] + size[0] * (i as f32 / 4. - 0.875),
+                            center[1] - size[1]];
+                let to = out.last().unwrap().position;
+                let point = |t: f32| [
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t - 0.023 * (std::f32::consts::PI * t).sin(),
+                ];
+                for segment in 0..12 {
+                    let a = point(segment as f32 / 12.);
+                    let b = point((segment + 1) as f32 / 12.);
+                    let dx = (b[0] - a[0]) * aspect;
+                    let dy = b[1] - a[1];
+                    let len = (dx * dx + dy * dy).sqrt();
+                    if len > 0.0001 {
+                        ui.push(Instance {
+                            position: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+                            color: art_rgb(level.palette[id as usize]),
+                            shape: [4., len * 0.5 + 0.0015, aspect, dy.atan2(dx)],
+                        });
                     }
-                } else {
-                    FRAMES.store(0, Ordering::Relaxed);
                 }
             }
         }
+    });
+}
+fn probe_end(start: std::time::Instant) {
+    PROBE.with(|cell| {
+        let mut p = cell.borrow_mut();
+        if p.phase < PROBE_PHASES.len() && p.start.elapsed().as_secs_f64() >= 2.
+            && PROBE_PHASES[p.phase].0 != ProbeMode::Video {
+            p.cpu.push(start.elapsed().as_secs_f64() * 1000.);
+        }
+    });
+}
 """
+
+
+def instrument(renderer):
+    start = "    pub(crate) fn render(&mut self, scene: Scene<'_>) {"
+    anchor = "        let bare = self"
+    present = "        frame.present();"
+    assert renderer.count(start) == renderer.count(anchor) == renderer.count(present) == 1
+    renderer = renderer.replace(start, start + "\n        let probe_start = std::time::Instant::now();")
+    renderer = renderer.replace(anchor, """
+        if screen == play::Screen::Playing {
+            self.quality.reduced = false;
+            probe_scene(&mut self.spool_scratch, &mut instances, level, aspect);
+            self.spool_scratch.sort_unstable_by(|a, b| a.shape[3].total_cmp(&b.shape[3]));
+        }
+""" + anchor)
+    renderer = renderer.replace(present, present + """
+        if screen == play::Screen::Playing { probe_end(probe_start); }
+""")
+    return renderer + "\n" + PROBE
 
 
 def build():
     game = ROOT / "game.rs"
-    renderer = ROOT / "renderer.rs"
-    originals = {p: p.read_text() for p in (game, renderer)}
+    paths = [ROOT / name for name in FILES] + [game]
+    originals = {p: p.read_text() for p in paths}
     try:
-        anchor = "        let bare = self"
-        assert originals[renderer].count(anchor) == 1
-        renderer.write_text(originals[renderer].replace(anchor, PROBE + anchor))
-        start = originals[game].index("    fn transient(&self)")
-        end = originals[game].index("\n    }", start)
-        game.write_text(originals[game][:start] + "    fn transient(&self) -> bool { true" + originals[game][end:])
-        subprocess.run(["cargo", "ndk", "-t", "x86_64", "-o", "probe/lib", "build",
-                        "-p", "thread-game", "--release", "--lib", "--locked"], check=True)
+        # A shallow Actions checkout may not contain the pinned baseline.
+        if subprocess.run(["git", "cat-file", "-e", BASELINE + "^{commit}"],
+                          capture_output=True).returncode:
+            subprocess.run(["git", "fetch", "--depth=1", "origin", BASELINE], check=True)
+        for version in ("baseline", "optimized"):
+            for name in FILES:
+                path = ROOT / name
+                content = (subprocess.check_output(
+                    ["git", "show", f"{BASELINE}:{path.as_posix()}"], text=True)
+                    if version == "baseline" else originals[path])
+                if name == "renderer.rs":
+                    content = instrument(content)
+                path.write_text(content)
+            source = originals[game]
+            start = source.index("    fn transient(&self)")
+            end = source.index("\n    }", start)
+            game.write_text(source[:start] + "    fn transient(&self) -> bool { true" + source[end:])
+            subprocess.run(["cargo", "ndk", "-t", "x86_64", "-o",
+                            f"probe/{version}/lib", "build", "-p", "thread-game",
+                            "--release", "--lib", "--locked"], check=True)
     finally:
         for path, content in originals.items():
             path.write_text(content)
 
 
-def measure():
+def measure(version):
     from android_smoke import adb, install, start, tap, PACKAGE, OUT
-    # Called only on the disposable CI emulator after signed upgrade tests.
     assert adb("shell", "getprop", "ro.kernel.qemu").strip() == b"1"
-    adb("uninstall", PACKAGE)
-    install("probe.apk")
+    if version not in ("baseline", "optimized"):
+        raise ValueError(version)
+    OUT.mkdir(exist_ok=True)
+    subprocess.run(["adb", "uninstall", PACKAGE], check=False, capture_output=True)
+    install(f"probe-{version}.apk")
     adb("logcat", "-c")
-    start()
-    tap(360, 1296, 0)
-    with (OUT / "render-probe.txt").open("w") as report:
-        report.write("SwiftShader emulator, synthetic rack load, process memory in KiB\n")
-        begin = time.monotonic()
-        for sample in range(1, 13):
-            time.sleep(max(0, begin + 5 * sample - time.monotonic()))
-            report.write(f"\n{sample*5}s\n")
-            report.write(adb("shell", "dumpsys", "meminfo", PACKAGE).decode(errors="replace"))
-        lines = adb("logcat", "-d", "-s", "*:V").decode(errors="replace").splitlines()
-        for count in (1, 5, 8):
-            matches = [line for line in lines if f"AtelierProbe count={count} " in line]
-            if not matches:
-                raise RuntimeError(f"No measurements for {count} spools")
-            print(matches[-1])
-            report.write(matches[-1] + "\n")
+    log = subprocess.Popen(["adb", "logcat", "-v", "raw", "-s", "RustStdoutStderr:I", "*:S"],
+                           stdout=subprocess.PIPE)
+    recorder = None
+    lines = []
+    pending = b""
+    begin = time.monotonic()
+    report = OUT / f"render-{version}.txt"
+    try:
+        start()
+        tap(360, 1296, 0)
+        while time.monotonic() - begin < 210:
+            ready, _, _ = select.select([log.stdout], [], [], 1)
+            if not ready:
+                if log.poll() is not None:
+                    raise RuntimeError("logcat stopped")
+                continue
+            data = os.read(log.stdout.fileno(), 65536)
+            if not data:
+                raise RuntimeError("logcat closed")
+            pending += data
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                text = line.decode(errors="replace")
+                if "ThreadBloomProbe" not in text:
+                    continue
+                lines.append(text)
+                print(text, flush=True)
+                if any(f"phase={phase}" in text for phase in ("hidden", "filled-8", "video-8")):
+                    try:
+                        phase = text.split("phase=", 1)[1].strip()
+                        (OUT / f"{version}-{phase}-memory.txt").write_bytes(
+                            adb("shell", "dumpsys", "meminfo", PACKAGE))
+                    except Exception as exc:
+                        print(f"Memory sample failed: {exc}", flush=True)
+                if "phase=video-8" in text and version == "optimized":
+                    recorder = subprocess.Popen(["adb", "shell", "screenrecord",
+                        "--time-limit", "12", "--bit-rate", "4000000",
+                        "/sdcard/threadbloom-probe-8.mp4"])
+                if "ThreadBloomProbe done" in text:
+                    break
+            else:
+                continue
+            break
+        else:
+            raise RuntimeError("Renderer probe timed out")
+        if sum("result=" in line for line in lines) != 10:
+            raise RuntimeError("Incomplete renderer measurements")
+        if recorder:
+            if recorder.wait(timeout=30) != 0:
+                raise RuntimeError("screenrecord failed")
+            adb("pull", "/sdcard/threadbloom-probe-8.mp4", str(OUT / "winding-8.mp4"))
+        report.write_text("SwiftShader emulator, synthetic renderer fixture. "
+                          "CPU time includes surface acquisition, submit and present. "
+                          "GPU time is not measured. Video phase is excluded.\n"
+                          + "\n".join(lines) + "\n")
+    finally:
+        log.terminate()
+        log.wait(timeout=10)
+        for label, args in (
+            ("memory", ("shell", "dumpsys", "meminfo", PACKAGE)),
+            ("thermal", ("shell", "dumpsys", "thermalservice")),
+            ("battery", ("shell", "dumpsys", "battery")),
+        ):
+            try:
+                (OUT / f"{version}-{label}.txt").write_bytes(adb(*args))
+            except Exception as exc:
+                print(f"{label} collection failed: {exc}", flush=True)
+        adb("shell", "am", "force-stop", PACKAGE)
 
 
 if __name__ == "__main__":
-    build() if sys.argv[1] == "build" else measure()
+    if sys.argv[1] == "build":
+        build()
+    elif sys.argv[1] == "measure":
+        measure(sys.argv[2])
+    else:
+        raise SystemExit("Expected build or measure <baseline|optimized>")

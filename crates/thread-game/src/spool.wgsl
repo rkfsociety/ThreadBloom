@@ -6,6 +6,7 @@ struct VertexIn {
     @location(3) position: vec3<f32>,
     @location(4) normal: vec3<f32>,
     @location(5) material: vec2<f32>,
+    @location(6) rotation: vec2<f32>,
 };
 struct VertexOut {
     @location(3) @interpolate(flat) pattern: f32,
@@ -23,19 +24,21 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     return vec3(q.x*cos(b)+q.z*sin(b), q.y, -q.x*sin(b)+q.z*cos(b));
 }
 @vertex fn vertex(v: VertexIn) -> VertexOut {
-    let spin = fract(v.shape.x + 20. * v.shape.w) * 6.2831853;
-    let cs = cos(spin);
-    let sn = sin(spin);
+    let cs = v.rotation.x;
+    let sn = v.rotation.y;
     var position = v.position;
     var basis = v.normal;
     let yarn = v.material.x == 1.;
     if yarn {
-        // The last vertex pair follows the fractional turn. Future segments
-        // collapse to the same pair and generate no fragments.
+        // Full segments use the radial direction stored in the mesh.
+        // Only the final fractional segment needs a new direction.
         let t = min(v.position.x, clamp(v.shape.w, 0., 1.));
-        let angle = -1.57079633 - t * 125.663706;
         let edge = v.position.y;
-        let radial = vec3(cos(angle), 0., sin(angle));
+        var radial = v.normal;
+        if v.position.x > v.shape.w {
+            let angle = -1.57079633 - t * 125.663706;
+            radial = vec3(cos(angle), 0., sin(angle));
+        }
         let r = 0.621 - 0.028 * abs(edge);
         position = radial * r + vec3(0., (t - 0.5)*1.13 + edge*0.029, 0.);
         basis = radial + vec3(0., edge*0.86, 0.);

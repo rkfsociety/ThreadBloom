@@ -66,6 +66,9 @@ pub(crate) struct Gpu {
     // per-frame reallocation on mobile GPUs. Cleared and refilled each frame.
     frame_instances: Vec<Instance>,
     spool_scratch: Vec<Instance>,
+    spool_instances: Vec<spool::Instance>,
+    spool_buffer: wgpu::Buffer,
+    spool_capacity: usize,
     pub(crate) quality: play::Quality,
     spools: spool::Spools,
     board: Board,
@@ -203,6 +206,8 @@ impl Gpu {
         let board = Board::new(&device, config.format);
         let capacity = 1024;
         let instances = Self::instance_buffer(&device, capacity);
+        let spool_capacity = 128;
+        let spool_buffer = Self::spool_buffer(&device, spool_capacity);
         Self {
             window: Some(window),
             dirty,
@@ -219,6 +224,9 @@ impl Gpu {
             capacity,
             frame_instances: Vec::with_capacity(capacity),
             spool_scratch: Vec::with_capacity(128),
+            spool_instances: Vec::with_capacity(spool_capacity),
+            spool_buffer,
+            spool_capacity,
             quality: play::Quality::default(),
             spools,
             board,
@@ -233,6 +241,14 @@ impl Gpu {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Instances"),
             size: (capacity * std::mem::size_of::<Instance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+    fn spool_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Spool instances"),
+            size: (capacity * std::mem::size_of::<spool::Instance>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
@@ -598,16 +614,19 @@ impl Gpu {
                 });
             }
         }
+        // Adjacent instances with the same segment count share a draw. Empty
+        // rack spools never submit the yarn mesh.
+        self.spool_scratch
+            .sort_unstable_by(|a, b| a.shape[3].total_cmp(&b.shape[3]));
         let bare = self
             .spool_scratch
             .iter()
             .take_while(|item| item.shape[3] == 0.)
             .count() as u32;
         let spool_start = instances.len() as u32;
-        instances.append(&mut self.spool_scratch);
         // Counters sit above the full-size mesh, including on partly drained queues.
         let badge_start = instances.len() as u32;
-        if badge_start > spool_start {
+        if !self.spool_scratch.is_empty() {
             let [dx, dy] = play::cell(level);
             for (i, &depth) in state.extracted.iter().enumerate() {
                 if level.rack_count(i) <= 1 || depth >= level.rack_count(i) {
@@ -655,6 +674,28 @@ impl Gpu {
         }
         self.queue
             .write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
+        if self.spool_scratch.len() > self.spool_capacity {
+            self.spool_capacity = self.spool_scratch.len().next_power_of_two();
+            self.spool_buffer = Self::spool_buffer(&self.device, self.spool_capacity);
+        }
+        let spool_changed = self.spool_instances.len() != self.spool_scratch.len()
+            || self
+                .spool_instances
+                .iter()
+                .zip(&self.spool_scratch)
+                .any(|(previous, current)| !previous.matches(current));
+        if spool_changed {
+            self.spool_instances.clear();
+            self.spool_instances
+                .extend(self.spool_scratch.iter().copied().map(spool::Instance::from));
+            if !self.spool_instances.is_empty() {
+                self.queue.write_buffer(
+                    &self.spool_buffer,
+                    0,
+                    bytemuck::cast_slice(&self.spool_instances),
+                );
+            }
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -691,7 +732,8 @@ impl Gpu {
                 pass.draw(0..6, 0..spool_start);
             }
         }
-        if spool_start < badge_start {
+        let spool_count = self.spool_scratch.len() as u32;
+        if spool_count > 0 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Spools"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -716,16 +758,33 @@ impl Gpu {
             pass.set_pipeline(&self.spools.pipeline);
             pass.set_bind_group(0, &self.spools.bindings, &[]);
             pass.set_vertex_buffer(0, self.spools.mesh.slice(..));
-            pass.set_vertex_buffer(1, self.instances.slice(..));
+            pass.set_vertex_buffer(1, self.spool_buffer.slice(..));
             pass.set_index_buffer(self.spools.indices.slice(..), wgpu::IndexFormat::Uint32);
             let range = if self.quality.reduced {
                 &self.spools.reduced
             } else {
                 &self.spools.detailed
             };
-            pass.draw_indexed(range.0.clone(), 0, spool_start..badge_start);
-            if spool_start + bare < badge_start {
-                pass.draw_indexed(range.1.clone(), 0, spool_start + bare..badge_start);
+            pass.draw_indexed(range.0.clone(), 0, 0..spool_count);
+            let steps = (range.1.end - range.1.start) / spool::YARN_INDICES_PER_STEP;
+            let mut first = bare as usize;
+            while first < self.spool_scratch.len() {
+                let count = play::yarn_segments(self.spool_scratch[first].shape[3], steps);
+                let mut end = first + 1;
+                while end < self.spool_scratch.len()
+                    && play::yarn_segments(self.spool_scratch[end].shape[3], steps) == count
+                {
+                    end += 1;
+                }
+                if count > 0 {
+                    let start = range.1.start;
+                    pass.draw_indexed(
+                        start..start + count * spool::YARN_INDICES_PER_STEP,
+                        0,
+                        first as u32..end as u32,
+                    );
+                }
+                first = end;
             }
         }
         if badge_start < instances.len() as u32 {
