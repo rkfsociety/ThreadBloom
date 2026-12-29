@@ -289,3 +289,5 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Supersede cancelled Cotton 01 with independent wood, textile and thread studies. Check alpha, fixed spool scale, square board and reproducible offline Home and gameplay renders.
 - [ ] Owner approval before client changes. Verify Android captures, winding and frame pacing before release.
+
+- [x] Second offline review. Verify 11 PNG alpha channels, light and dark composites, 720×1600 sheets and fill demonstration. Check identical bounds for 8 Bloom colours at 33 fill fractions. Final art approval still pending.

@@ -8,14 +8,14 @@ Preserve the base verbatim. Append one object description below for individual g
 
 |Layer|Prompt|
 |---|---|
-|body|Upright empty maple spool. Bare neutral shaft, red stained wooden end discs, top bore visible. No yarn.|
+|body|Upright empty maple spool. Bare neutral shaft, neutral turned honey oak end discs with visible grain, dye applied separately, top bore visible. No yarn.|
 |yarn|Compact cylinder of horizontal crimson cotton wraps, individual twisted strands. No wood.|
 |flower|Crescent spray of embroidered coral peonies, tiny gold blossoms, muted sage leaves. No backing.|
 |cross|Single raised red floss X. Two plump diagonal bundles, rising strand on top.|
 |action|Deep teal velvet pill cushion, delicate double gold running seam, clear centre.|
 |panel|Blank rectangular flax patch with narrow polished cherry frame and brass corner pins.|
 
-## Original isolated batches
+## Original isolated batches (historical body superseded by neutral maple)
 
 Square 2 by 2 asset sheet, FOUR fully independent isolated objects in equal invisible quadrants. Generous clear gap, nothing touching. TOP LEFT upright EMPTY thread spool with red stained wooden upper and lower flanges and a bare pale maple cylinder shaft, absolutely no thread, seen straight on with slight view of top hole. TOP RIGHT only a compact cylindrical bundle of horizontal tightly wound deep crimson yarn with soft visible individual horizontal twisted wraps, no spindle no wood, flat top and bottom, square proportions. BOTTOM LEFT elegant curved crescent spray of hand embroidered coral peonies, tiny gold blossoms, muted sage green leaves on delicate stems, raised silk satin stitches, no backing. BOTTOM RIGHT one fat rich red embroidered X cross-stitch made from two diagonal bundles of red cotton strands crossing, no fabric beneath. Fill each quadrant evenly, transparent background.
 
