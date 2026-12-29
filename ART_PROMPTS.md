@@ -1,34 +1,26 @@
-# ThreadBloom · Cotton 01
+# Premium Embroidery / Handmade Atelier
 
-## Immutable base
+## Locked style description
 
-Copy this block literally for every asset. Any revision requires explicit project owner consent and a new version. Use text alone.
+Original Premium Embroidery / Handmade Atelier craft artwork. Tangible luxury handmade embroidery, warm diffuse upper left light, realistic tactile material, subtle contact occlusion, crisp silhouette. Orthographic front elevation. No plastic, no lettering or digits, no logos, no scenery, no interface screenshots, no references. Isolated transparent cutout.
 
-> Original ThreadBloom cozy mobile puzzle art. Orthographic, upright, slight view from above, matte porcelain-soft rounded forms and plump cotton, broad diffuse upper-left light, gentle cool lower-right contact shading. Clear silhouettes, saturated play colors, pastel supports. No lettering, numbers, logos, borders, grain, perforations, patterns, harsh gradients, gloss, brown or burgundy. No source artwork.
+Preserve the base verbatim. Append one object description below for individual generation. Changes to approved direction require owner consent.
 
-## Individual exports
-
-Append “One isolated sprite, transparent PNG, centred, generous transparent margins, no cast shadow outside silhouette.” Then append exactly one row. Follow [dimensions](ART_ASSETS.md) and [colour and proportions](ART_STYLE.md) during export. Check a small contact sheet before accepting a batch.
-
-|ID|Append|
+|Layer|Prompt|
 |---|---|
-|spool-empty|Upright empty coral spool, hole in top flange, exposed cream spindle.|
-|wrap|Four rounded horizontal coral cotton turns only. Clear surroundings. Fit the existing spindle. No core or flanges.|
-|hole|Deep indigo rounded square tunnel mouth with a soft mint lip. Leave the centre clear.|
-|button|Blank mint horizontal pill with a raised face, 2:1.|
-|available|Shallow mint rounded square socket, broad open centre.|
-|locked|Shaded lavender recessed square socket, blank floor, no symbols.|
-|vacant|Deep sky blue rounded square well, plain empty floor, shaded upper inside edge.|
-|panel|Blank warm ivory rounded rectangle, 1.45:1, unbroken face.|
-|coral|One plump coral #FF7079 X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|orange|One plump orange #FF922C X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|gold|One plump gold #FFCE32 X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|leaf|One plump leaf #94CF51 X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|teal|One plump teal #20BEB4 X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|blue|One plump blue #389FF1 X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|violet|One plump violet #AC69DA X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
-|berry|One plump berry #ED427E X stitch, two equal cotton strands crossing, rising diagonal above falling diagonal.|
+|body|Upright empty maple spool. Bare neutral shaft, red stained wooden end discs, top bore visible. No yarn.|
+|yarn|Compact cylinder of horizontal crimson cotton wraps, individual twisted strands. No wood.|
+|flower|Crescent spray of embroidered coral peonies, tiny gold blossoms, muted sage leaves. No backing.|
+|cross|Single raised red floss X. Two plump diagonal bundles, rising strand on top.|
+|action|Deep teal velvet pill cushion, delicate double gold running seam, clear centre.|
+|panel|Blank rectangular flax patch with narrow polished cherry frame and brass corner pins.|
 
-## Assembly
+## Original isolated batches
 
-Preserve the accepted body. Generate only separate parts. Derive full and intermediate samples by masking wrap over spool-empty. Draw the queue count as live type. Never generate whole screens, counters or lettering as artwork. Use the same yarn colour in all cell states.
+Square 2 by 2 asset sheet, FOUR fully independent isolated objects in equal invisible quadrants. Generous clear gap, nothing touching. TOP LEFT upright EMPTY thread spool with red stained wooden upper and lower flanges and a bare pale maple cylinder shaft, absolutely no thread, seen straight on with slight view of top hole. TOP RIGHT only a compact cylindrical bundle of horizontal tightly wound deep crimson yarn with soft visible individual horizontal twisted wraps, no spindle no wood, flat top and bottom, square proportions. BOTTOM LEFT elegant curved crescent spray of hand embroidered coral peonies, tiny gold blossoms, muted sage green leaves on delicate stems, raised silk satin stitches, no backing. BOTTOM RIGHT one fat rich red embroidered X cross-stitch made from two diagonal bundles of red cotton strands crossing, no fabric beneath. Fill each quadrant evenly, transparent background.
+
+Two separate isolated craft objects on a transparent square canvas stacked vertically with wide clear spacing. Top half: ONE wide horizontal blank pill shaped cushion of rich deep teal emerald velvet textile with a fine double gold embroidered running seam following the edge, tactile soft padded edges. No decoration in middle. Bottom half: ONE wide blank rectangular light beige linen patch stretched in an elegant narrow rounded rectangular polished cherry wood frame with honey highlights and small brass corner pins. Both objects about 3:1 width to height. Both perfectly horizontal, symmetrical, straight front view, no tilt. No words or markings, no other objects.
+
+## Construct separately
+
+Build the square hoop and textile grounds procedurally. Use light maple wells for available cells, deeper warm recesses for dormant cells, dark empty wells and a square deep tunnel. Never bake labels, digits or queue badges. Recolour the wooden ends, floss and independent winding from the same colour ID. Never synthesize extra body variants or entire screens.

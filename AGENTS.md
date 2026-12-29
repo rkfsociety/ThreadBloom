@@ -52,7 +52,7 @@
 - Keep revision-four assets immutable for existing runs. New campaign data
   must use the shared global scan, distributed holes, and an OKLab minimum
   distance of 0.095; certify all 12 witnesses and keep original pixel indices.
-- Empty rigid spools have stitch-colored flanges and a matte spindle. Yarn
+- Empty rigid spools have stitch-colored flanges and a natural maple spindle. Yarn
   grows only during active winding. Availability is shown by cell depth and
   light or dark sockets. No tap highlight. Keep equal cell and spool sizes across queues, rack and active slots.
 - Keep Android free of custom picture loading. Validate fixed Home and square canvas on 720×1600 Android screenshots, the actual winding frames, locked/available
@@ -81,5 +81,5 @@
 ## ThreadBloom v0.15.4 · art direction
 
 - All visual work must follow [ART_STYLE.md](ART_STYLE.md), [ART_ASSETS.md](ART_ASSETS.md) and [ART_PROMPTS.md](ART_PROMPTS.md). These supersede earlier conflicting material and palette guidance. Use original artwork only, never existing references or fragments.
-- The owner preliminarily approved Cotton 01 palette, materials and lighting. Final screen approval is pending. Use symbol-free wells, full spool chroma and one rigid body with independent winding. Keep it in art/review/0.15.4 only. Do not integrate it into the game, tag or publish 0.15.4 before approval. Preserve mechanics and campaign.
+- Owner decision: Cotton 01 is cancelled. Never use art/review/0.15.4 as source material. Premium Embroidery / Handmade Atelier is the only active proposal. Keep trials in art/review/atelier until explicit approval. Do not integrate, tag or release before approval. Preserve gameplay and campaign.
 - Only the project owner's explicit consent permits changing the approved style, including its base prompt, palette, materials and geometry. Record the decision and scope before making changes.

@@ -80,4 +80,4 @@ texture and embedded masks are removed. See [asset specifications](assets/ui/REA
 
 ## 0.15.4 · offline art review
 
-[Provenance and sprite layout](ART_ASSETS.md) cover the standalone PNG studies in art/review/0.15.4. No shipping atlas, renderer or gameplay data changes.
+[Provenance and sprite layout](ART_ASSETS.md) cover the standalone PNG studies in art/review/atelier. No shipping atlas, renderer or gameplay data changes.
