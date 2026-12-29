@@ -71,12 +71,15 @@ A successful main build publishes one ThreadBloom.apk asset. Semantic versions f
 
 ## Textile art
 
-The v0.15.1 UI uses original procedural components in thread-game/src/ui.rs
-and stitches.wgsl. The renderer batches wood frames, linen panels, sockets,
+The UI uses original procedural components in thread-game/src/ui.rs and
+stitches.wgsl. The renderer batches wood frames, linen panels, sockets,
 ornaments and controls as independent instances. Only the button instance
-range scales around PLAY_Y. All copy and counters use the existing Noto Sans
-R8 atlas (1280×1056, 16 columns of 80×96 glyphs). The earlier full-screen
-texture and embedded masks are removed. See [asset specifications](assets/ui/README.md).
+range scales around PLAY_Y. Noto Sans Bold and Noto Serif Bold are packed into
+one R8 atlas (1280×2112, 16 columns of 80×96 glyphs). Separate 128×128 R8
+materials provide low contrast linen and velvet shading; a 64×96 maple map
+adds grain to the spool shaft. The background and board materials are static
+GPU textures, prepared once at renderer initialization. See the [material
+provenance](assets/materials/README.md) and [UI asset specifications](assets/ui/README.md).
 
 ## 0.15.4 · offline art review
 

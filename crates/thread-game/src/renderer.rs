@@ -61,6 +61,7 @@ pub(crate) struct Gpu {
     pipeline: wgpu::RenderPipeline,
     backdrop_pipeline: wgpu::RenderPipeline,
     font_bindings: wgpu::BindGroup,
+    backdrop_bindings: wgpu::BindGroup,
     instances: wgpu::Buffer,
     capacity: usize,
     // Per-frame instance scratch buffers reused across frames to avoid
@@ -76,6 +77,43 @@ pub(crate) struct Gpu {
     pub(crate) lost: Arc<AtomicBool>,
 }
 impl Gpu {
+    fn material_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &'static str,
+        bytes: &[u8],
+    ) -> wgpu::Texture {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(128),
+                rows_per_image: Some(128),
+            },
+            wgpu::Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+        );
+        texture
+    }
+
     pub(crate) async fn new(window: NativeWindow, wake: AndroidAppWaker) -> Self {
         let (width, height) = (window.width().max(1) as u32, window.height().max(1) as u32);
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -206,6 +244,27 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let wine_material = Self::material_texture(
+            &device,
+            &queue,
+            "Wine velvet material",
+            include_bytes!("../../../assets/materials/wine-velvet.r8"),
+        );
+        let linen_material = Self::material_texture(
+            &device,
+            &queue,
+            "Flax linen material",
+            include_bytes!("../../../assets/materials/linen-weave.r8"),
+        );
+        let wine_view = wine_material.create_view(&Default::default());
+        let linen_view = linen_material.create_view(&Default::default());
         let font_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("UI font"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -220,10 +279,40 @@ impl Gpu {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&wine_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&material_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&linen_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&material_sampler),
+                },
+            ],
+        });
+        let backdrop_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Wine velvet backdrop"),
+            layout: &backdrop_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&wine_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&material_sampler),
+                },
             ],
         });
         let spools = spool::Spools::new(&device, &queue, &config);
-        let board = Board::new(&device, config.format);
+        let board = Board::new(&device, &queue, config.format);
         let capacity = 1024;
         let instances = Self::instance_buffer(&device, capacity);
         let spool_capacity = 128;
@@ -241,6 +330,7 @@ impl Gpu {
             pipeline,
             backdrop_pipeline,
             font_bindings,
+            backdrop_bindings,
             instances,
             capacity,
             frame_instances: Vec::with_capacity(capacity),
@@ -346,7 +436,7 @@ impl Gpu {
         backdrop(&mut instances);
         if screen == play::Screen::Playing {
             patch(&mut instances, [0., -0.537], [0.947, 0.396], WALNUT, 8.);
-            let [dx, dy] = play::cell(level);
+            let [dx, dy] = play::cell(level, aspect);
             patch(
                 &mut instances,
                 [0., -0.033],
@@ -380,7 +470,7 @@ impl Gpu {
             let scale = play::spool_scale(level, aspect);
             for i in 0..level.rack.len() {
                 let queued = level.rack_count(i) > 1;
-                let position = play::rack(level, i);
+                let position = play::rack(level, i, aspect);
                 let unlocked = state.unlocked(level, i);
                 instances.push(Instance {
                     position,
@@ -391,7 +481,7 @@ impl Gpu {
                     } else {
                         [0.085, 0.052, 0.048, 1.]
                     },
-                    shape: play::socket(level),
+                    shape: play::socket(level, aspect),
                 });
                 if queued && state.extracted[i] < level.rack_count(i) {
                     let radius = (dx * aspect).min(dy) * 0.49;
@@ -410,11 +500,11 @@ impl Gpu {
                 };
                 instances.push(Instance {
                     position: [
-                        position[0] + scale * 0.08 / aspect,
-                        position[1] - scale * 0.72,
+                        position[0] + scale * 0.06 / aspect,
+                        position[1] - scale * 0.59,
                     ],
-                    color: [0.027, 0.006, 0.002, 0.79],
-                    shape: [2., scale * 1.19 / aspect, scale * 0.65, 0.],
+                    color: [0.035, 0.010, 0.016, 0.34],
+                    shape: [2., scale * 1.35 / aspect, scale * 0.74, 0.],
                 });
                 let color = art_rgb(level.palette[id as usize]);
                 self.spool_scratch.push(Instance {
@@ -424,11 +514,11 @@ impl Gpu {
                 });
             }
             for (i, spool) in state.slots.iter().enumerate() {
-                let mut position = play::slot(level, i);
+                let mut position = play::slot(level, i, aspect);
                 instances.push(Instance {
                     position,
                     color: [0.65, 0.32, 0.17, 1.],
-                    shape: play::socket(level),
+                    shape: play::socket(level, aspect),
                 });
                 let Some(spool) = spool else { continue };
                 let mut fill = spool.used as f32;
@@ -437,7 +527,7 @@ impl Gpu {
                 if let Some(a) = animations.get(i).and_then(Option::as_ref) {
                     match a.phase {
                         Phase::Flight(from) => {
-                            let start = play::rack(level, from);
+                            let start = play::rack(level, from, aspect);
                             // Ease into the arc and settle gently into the slot.
                             let t = a.t * a.t * a.t * (10. + a.t * (6. * a.t - 15.));
                             for j in 0..2 {
@@ -455,10 +545,10 @@ impl Gpu {
                 instances.push(Instance {
                     position: [
                         position[0] + scale * 0.10 / aspect,
-                        position[1] - scale * 0.68,
+                        position[1] - scale * 0.56,
                     ],
-                    color: [0.28, 0.18, 0.12, 0.23],
-                    shape: [2., scale / aspect, scale * 0.43, 0.],
+                    color: [0.11, 0.046, 0.028, 0.20],
+                    shape: [2., scale * 1.16 / aspect, scale * 0.52, 0.],
                 });
                 let color = art_rgb(level.palette[spool.color as usize]);
                 let mut shape =
@@ -472,7 +562,7 @@ impl Gpu {
             }
             for r in retired {
                 let t = r.t * r.t * (3. - 2. * r.t);
-                let mut position = play::slot(level, r.slot);
+                let mut position = play::slot(level, r.slot, aspect);
                 position[1] += 0.14 * t;
                 let mut color = art_rgb(level.palette[r.spool.color as usize]);
                 color[3] = 1. - t;
@@ -527,7 +617,7 @@ impl Gpu {
         use play::{MenuAction, Screen};
         if screen != Screen::Playing {
             if screen != Screen::Home {
-                panel(&mut instances, 0., 0.92, 0.926, aspect);
+                panel(&mut instances, 0., 0.92, 0.82, aspect);
             }
             match screen {
                 Screen::Home => {
@@ -648,12 +738,12 @@ impl Gpu {
         // Counters sit above the full-size mesh, including on partly drained queues.
         let badge_start = instances.len() as u32;
         if !self.spool_scratch.is_empty() {
-            let [dx, dy] = play::cell(level);
+            let [dx, dy] = play::cell(level, aspect);
             for (i, &depth) in state.extracted.iter().enumerate() {
                 if level.rack_count(i) <= 1 || depth >= level.rack_count(i) {
                     continue;
                 }
-                let position = play::rack(level, i);
+                let position = play::rack(level, i, aspect);
                 let counts = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
                 let remaining = counts[level.rack_count(i) - depth];
                 let badge = [position[0] + dx * 0.29, position[1] + dy * 0.29];
@@ -745,6 +835,7 @@ impl Gpu {
             pass.set_vertex_buffer(0, self.instances.slice(..));
             // The first instance is always the opaque, full-screen backdrop.
             pass.set_pipeline(&self.backdrop_pipeline);
+            pass.set_bind_group(0, &self.backdrop_bindings, &[]);
             pass.draw(0..6, 0..1);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.font_bindings, &[]);

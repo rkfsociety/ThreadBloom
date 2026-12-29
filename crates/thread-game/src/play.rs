@@ -3,13 +3,13 @@ use thread_core::{Level, State, Thread};
 
 // Reserve the lower 38% for the rack. Draw and hit-test the same cells,
 // including the gutter around each mesh. Never scroll or crop the rack.
-const LEFT: f32 = -0.93;
-const TOP: f32 = -0.15;
-pub fn cell(level: &Level) -> [f32; 2] {
-    [
-        1.86 / level.columns as f32,
-        0.774 / (level.rack.len() / level.columns) as f32,
-    ]
+const RACK_TOP: f32 = -0.15;
+const RACK_WIDTH: f32 = 1.86;
+const RACK_HEIGHT: f32 = 0.774;
+pub fn cell(level: &Level, aspect: f32) -> [f32; 2] {
+    let rows = level.rack.len() / level.columns;
+    let height = (RACK_HEIGHT / rows as f32).min(RACK_WIDTH * aspect / level.columns as f32);
+    [height / aspect, height]
 }
 /// The mesh is rigid. NDC has unequal pixel units on a portrait screen,
 /// so apply just one physical scale and compensate for the viewport.
@@ -21,30 +21,34 @@ pub fn spool_shape(_color: u32, scale: f32, aspect: f32, fill: f32) -> [f32; 4] 
 pub fn yarn_segments(fill: f32, steps: u32) -> u32 {
     (fill.clamp(0., 1.) * steps as f32).ceil() as u32
 }
-pub fn socket(level: &Level) -> [f32; 4] {
-    let [dx, dy] = cell(level);
+pub fn socket(level: &Level, aspect: f32) -> [f32; 4] {
+    let [dx, dy] = cell(level, aspect);
     [7., dx * 0.48, dy * 0.48, 0.]
 }
-pub fn rack(level: &Level, i: usize) -> [f32; 2] {
-    let [dx, dy] = cell(level);
+pub fn rack(level: &Level, i: usize, aspect: f32) -> [f32; 2] {
+    let [dx, dy] = cell(level, aspect);
+    let left = -(dx * level.columns as f32) * 0.5;
     [
-        LEFT + ((i % level.columns) as f32 + 0.5) * dx,
-        TOP - ((i / level.columns) as f32 + 0.5) * dy,
+        left + ((i % level.columns) as f32 + 0.5) * dx,
+        RACK_TOP - ((i / level.columns) as f32 + 0.5) * dy,
     ]
 }
-pub fn hit(level: &Level, x: f32, y: f32) -> Option<usize> {
-    let [dx, dy] = cell(level);
-    if !(LEFT..-LEFT).contains(&x) || !(TOP - 0.774..TOP).contains(&y) {
+pub fn hit(level: &Level, x: f32, y: f32, aspect: f32) -> Option<usize> {
+    let [dx, dy] = cell(level, aspect);
+    let left = -(dx * level.columns as f32) * 0.5;
+    let right = -left;
+    let bottom = RACK_TOP - dy * (level.rack.len() / level.columns) as f32;
+    if !(left..right).contains(&x) || !(bottom..RACK_TOP).contains(&y) {
         return None;
     }
-    let col = ((x - LEFT) / dx).floor() as usize;
-    let row = ((TOP - y) / dy).floor() as usize;
+    let col = ((x - left) / dx).floor() as usize;
+    let row = ((RACK_TOP - y) / dy).floor() as usize;
     let i = row * level.columns + col;
     (col < level.columns && i < level.rack.len()).then_some(i)
 }
-pub fn slot(level: &Level, i: usize) -> [f32; 2] {
+pub fn slot(level: &Level, i: usize, aspect: f32) -> [f32; 2] {
     [
-        (i as f32 + 0.5 - level.slots as f32 * 0.5) * cell(level)[0],
+        (i as f32 + 0.5 - level.slots as f32 * 0.5) * cell(level, aspect)[0],
         -0.033,
     ]
 }
@@ -76,22 +80,22 @@ pub enum MenuAction {
     Back,
 }
 
-pub const PLAY_Y: f32 = -0.75;
+pub const PLAY_Y: f32 = -0.68;
 pub fn play_pulse(time: f32) -> f32 {
     1.025 - 0.025 * (time * std::f32::consts::PI).cos()
 }
 pub const PAUSE_BUTTONS: &[(f32, MenuAction)] = &[
-    (0.48, MenuAction::Continue),
-    (0., MenuAction::Settings),
-    (-0.24, MenuAction::Home),
-    (-0.48, MenuAction::Undo),
-    (-0.72, MenuAction::Reset),
+    (0.42, MenuAction::Continue),
+    (0.14, MenuAction::Settings),
+    (-0.14, MenuAction::Home),
+    (-0.42, MenuAction::Undo),
+    (-0.70, MenuAction::Reset),
 ];
 pub const SETTINGS_BUTTONS: &[(f32, MenuAction)] = &[
-    (0.32, MenuAction::System),
-    (0.06, MenuAction::Russian),
-    (-0.20, MenuAction::English),
-    (-0.75, MenuAction::Back),
+    (0.35, MenuAction::System),
+    (0.07, MenuAction::Russian),
+    (-0.21, MenuAction::English),
+    (-0.57, MenuAction::Back),
 ];
 
 pub fn menu_buttons(screen: Screen) -> &'static [(f32, MenuAction)] {
@@ -255,7 +259,7 @@ pub fn bottom_position(level: &Level, i: usize, fall: f32, aspect: f32) -> [f32;
 }
 
 pub fn spool_scale(level: &Level, aspect: f32) -> f32 {
-    let [dx, dy] = cell(level);
+    let [dx, dy] = cell(level, aspect);
     (dy * 0.415)
         .min(dx * aspect * 0.44)
         .min(0.82 * aspect / level.slots as f32)
@@ -321,7 +325,7 @@ impl Animation {
                 self.t = (self.t + dt.max(0.) / self.duration).min(1.);
                 let fall = falls[level.column(&level.stitches[*i])];
                 let start = bottom_position(level, *i, fall, aspect);
-                let mut end = slot(level, self.target);
+                let mut end = slot(level, self.target, aspect);
                 let spool = state.slots[self.target].as_ref()?;
                 let fill = (spool.used as f32 + self.t) / spool.capacity as f32;
                 let scale = spool_scale(level, aspect);
@@ -488,7 +492,7 @@ impl Animations {
                     i,
                     Thread::new(
                         thread_point(start, aspect),
-                        thread_point(self::slot(level, slot), aspect),
+                        thread_point(self::slot(level, slot, aspect), aspect),
                         12,
                     ),
                 ),
@@ -751,21 +755,40 @@ mod tests {
     }
     #[test]
     fn opening_geometry_matches_the_portrait_trays() {
-        for index in 0..thread_core::LEVEL_COUNT {
-            let level = thread_core::builtin_level(index);
-            let state = State::new(&level);
-            let [dx, dy] = cell(&level);
-            let [_, w, h, _] = socket(&level);
-            assert!(2. * w <= dx && 2. * h <= dy);
-            for i in 0..level.rack.len() {
-                assert_eq!(state.unlocked(&level, i), i < level.columns);
-            }
-            for i in 0..level.slots {
-                let [x, y] = slot(&level, i);
-                assert!(x.abs() + w < 0.92 && y - h > -0.10 && y + h < 0.03);
-                if i > 0 {
-                    assert!((x - slot(&level, i - 1)[0] - dx).abs() < 0.00001);
+        for aspect in [360. / 640., 720. / 1600., 1080. / 2400.] {
+            for index in 0..thread_core::LEVEL_COUNT {
+                let level = thread_core::builtin_level(index);
+                let state = State::new(&level);
+                let [dx, dy] = cell(&level, aspect);
+                let [_, w, h, _] = socket(&level, aspect);
+                assert!(2. * w <= dx && 2. * h <= dy);
+                for i in 0..level.rack.len() {
+                    assert_eq!(state.unlocked(&level, i), i < level.columns);
                 }
+                for i in 0..level.slots {
+                    let [x, y] = slot(&level, i, aspect);
+                    assert!(x.abs() + w < 0.92 && y - h > -0.10 && y + h < 0.03);
+                    if i > 0 {
+                        assert!((x - slot(&level, i - 1, aspect)[0] - dx).abs() < 0.00001);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn board_texels_and_rack_cells_are_square_on_portrait_screens() {
+        for aspect in [360. / 900., 360. / 800., 360. / 640., 720. / 1600.] {
+            for index in 0..thread_core::LEVEL_COUNT {
+                let level = thread_core::builtin_level(index);
+                let [dx, dy] = cell(&level, aspect);
+                assert!((dx * aspect - dy).abs() < 0.000001);
+                assert!(dx * level.columns as f32 <= RACK_WIDTH + 0.000001);
+                assert!(dy * (level.rack.len() / level.columns) as f32 <= RACK_HEIGHT + 0.000001);
+                let (center, size) = layout(aspect);
+                assert!((size[0] * aspect - size[1]).abs() < 0.000001);
+                assert_eq!(center, [0., 0.455]);
+                assert!(size[0] * aspect / level.side() as f32 > 0.);
             }
         }
     }
@@ -789,17 +812,18 @@ mod tests {
         for (n, (w, h)) in [(8, 8), (8, 9), (9, 9), (10, 10)].into_iter().enumerate() {
             let l = thread_core::revision_one_level(n);
             assert_eq!((l.columns, l.rack.len(), l.slots), (w, w * h, 5));
-            let [dx, dy] = cell(&l);
             for (width, height) in [(360., 640.), (720., 1440.), (1080., 2400.)] {
+                let aspect = width / height;
+                let [dx, dy] = cell(&l, aspect);
                 for i in 0..l.rack.len() {
-                    let [x, y] = rack(&l, i);
+                    let [x, y] = rack(&l, i, aspect);
                     for sx in [-0.43, 0., 0.43] {
                         for sy in [-0.43, 0., 0.43] {
                             let px = ((1. + x + dx * sx) * width / 2.).round();
                             let py = ((1. - y - dy * sy) * height / 2.).round();
                             assert!(px > 0. && px < width && py > 0. && py < height);
                             assert_eq!(
-                                hit(&l, px * 2. / width - 1., 1. - py * 2. / height),
+                                hit(&l, px * 2. / width - 1., 1. - py * 2. / height, aspect),
                                 Some(i)
                             );
                         }
@@ -824,7 +848,7 @@ mod tests {
         assert!(raised[1] > left[1]);
         let yarn = Thread::new(
             thread_point(raised, aspect),
-            thread_point(slot(&level, 0), aspect),
+            thread_point(slot(&level, 0, aspect), aspect),
             12,
         );
         assert_eq!(yarn.particles[0].position, thread_point(raised, aspect));

@@ -67,27 +67,38 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     let radius = length(v.local.xz);
     var color = v.tint.rgb;
     if v.material.x > 1.5 && v.material.x < 2.5 {
-        color = vec3(0.22,0.13,0.07);
+        color = vec3(0.20,0.12,0.07);
     } else if v.material.x > 3.5 {
         let uv = vec2(0.5 + 0.49*v.local.x/0.50, 0.5-v.local.y/1.2);
         let coord = vec2<i32>(clamp(uv*vec2(64.,96.), vec2(0.), vec2(63.,95.)));
         let grain = textureLoad(maple, coord, 0).r;
-        let contact = 1.-0.44*smoothstep(0.42,0.60,abs(v.local.y));
-        color = vec3(0.93,0.56,0.28)*(0.21+1.12*grain)*contact;
+        let contact = 1.-0.30*smoothstep(0.43,0.60,abs(v.local.y));
+        let streak = 0.035*cos(v.local.y*18.+v.local.x*4.);
+        color = vec3(0.93,0.56,0.28)*(0.25+1.06*grain+streak)*contact;
     } else if v.material.x < 0.5 {
         // The spool flanges identify the stitch color even when empty.
         let spec = max(0.,dot(n,normalize(vec3(-0.26,0.62,-0.83))));
         let cube = spec*spec*spec;
-        let gloss = (cube*cube)*(cube*cube);
+        let gloss = (cube*cube)*(cube*cube)*0.55;
         let bevel = smoothstep(0.65,0.735,radius);
-        color = v.tint.rgb*(1.12-0.29*bevel)+vec3(0.12,0.08,0.05)*gloss;
-        color += vec3(0.13,0.09,0.06)*smoothstep(0.68,0.73,radius)*key;
+        let coord = vec2<i32>(clamp(
+            vec2(0.5+0.49*v.local.x/0.75,0.5-v.local.y/1.7)*vec2(64.,96.),
+            vec2(0.),vec2(63.,95.)
+        ));
+        let grain = textureLoad(maple, coord, 0).r;
+        color = v.tint.rgb*(1.08-0.24*bevel)*(0.94+0.16*grain)
+            +vec3(0.10,0.07,0.04)*gloss;
+        color += vec3(0.10,0.07,0.045)*smoothstep(0.68,0.73,radius)*key;
     } else {
-        let twist = v.local.x * 5026.548 + v.material.y*4.8;
-        let ply = cos(twist)*(1.-smoothstep(0.7,3.0,fwidth(twist)));
-        let shade = 1.28 - 0.62 * abs(v.material.y) + 0.14 * ply;
-        let tip = 1.-smoothstep(0.,0.05,v.fill-v.local.x);
-        color = color*shade + vec3(0.21,0.15,0.08)*tip*key;
+        let wrap = v.local.x * 125.663706;
+        let twist = wrap + v.material.y*4.8;
+        let detail = 1.-smoothstep(0.35,1.65,fwidth(twist));
+        let ply = cos(twist)*detail;
+        let micro = cos(wrap*1.65-v.material.y*2.7+0.8)*detail;
+        let cross_section = sqrt(max(0.,1.-v.material.y*v.material.y));
+        let shade = 0.88 + 0.25*cross_section + 0.075*ply + 0.025*micro;
+        let tip = 1.-smoothstep(0.012,0.050,abs(v.fill-v.local.x));
+        color = color*(shade+0.10*tip) + vec3(0.14,0.085,0.035)*tip*key*0.16;
     }
     return vec4(color * light, v.tint.a);
 }

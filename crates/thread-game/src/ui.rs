@@ -34,7 +34,7 @@ pub(crate) fn patch(
 
 pub(crate) fn panel(out: &mut Vec<Instance>, y: f32, w: f32, h: f32, aspect: f32) {
     patch(out, [0., y], [w, h], WALNUT, 8.);
-    patch(out, [0., y], [w - 0.018 / aspect, h - 0.018], LINEN, 24.);
+    patch(out, [0., y], [w - 0.018 / aspect, h - 0.018], LINEN, 27.);
 }
 
 pub(crate) fn backdrop(instances: &mut Vec<Instance>) {
@@ -49,7 +49,35 @@ pub(crate) fn label(
     height: f32,
     aspect: f32,
 ) {
-    let advances = text.chars().map(font::advance).sum::<f32>();
+    text_label(instances, text, center, height, aspect, false);
+}
+
+pub(crate) fn brand_label(
+    instances: &mut Vec<Instance>,
+    text: &str,
+    center: [f32; 2],
+    height: f32,
+    aspect: f32,
+) {
+    text_label(instances, text, center, height, aspect, true);
+}
+
+fn text_label(
+    instances: &mut Vec<Instance>,
+    text: &str,
+    center: [f32; 2],
+    height: f32,
+    aspect: f32,
+    serif: bool,
+) {
+    let advance = |ch| {
+        if serif {
+            font::serif_advance(ch)
+        } else {
+            font::advance(ch)
+        }
+    };
+    let advances = text.chars().map(advance).sum::<f32>();
     let height = height.min(1.29 * aspect * 24. / advances.max(1.));
     let unit = 2. * height / 48.;
     let width = advances * unit / aspect;
@@ -63,11 +91,15 @@ pub(crate) fn label(
                     11.,
                     height * 40. / 48. / aspect,
                     height,
-                    font::index(ch) as f32,
+                    if serif {
+                        font::serif_index(ch) as f32
+                    } else {
+                        font::index(ch) as f32
+                    },
                 ],
             });
         }
-        x += font::advance(ch) * unit / aspect;
+        x += advance(ch) * unit / aspect;
     }
 }
 
@@ -85,7 +117,7 @@ pub(crate) fn panel_button(
         center,
         [0.72, 0.098],
         if primary { TEAL } else { GOLD },
-        24.,
+        if primary { 26. } else { 27. },
     );
     let start = instances.len();
     label(instances, caption, center, 0.05, aspect);
@@ -131,8 +163,8 @@ pub(crate) fn home(
     let n = current.unwrap_or(LEVEL_COUNT - 1) + 1;
     let pulse = play::play_pulse(map_clock);
     panel(instances, 0.15, 0.89, 0.66, aspect);
-    patch(instances, [0., 0.886], [0.53, 0.065], LINEN, 24.);
-    label(
+    patch(instances, [0., 0.886], [0.53, 0.065], LINEN, 27.);
+    brand_label(
         instances,
         "ThreadBloom",
         [0., 0.886],
@@ -140,17 +172,18 @@ pub(crate) fn home(
         aspect,
     );
     icon(instances, [0.75, 0.89], aspect, true);
-    let r = 0.216_f32.min(aspect * 0.49);
+    patch(instances, [0., 0.813], [0.16, 0.006], GOLD, 14.);
+    let r = 0.19_f32.min(aspect * 0.43);
     for side in [-1., 1.] {
         instances.push(Instance {
-            position: [side * 0.65, 0.11],
-            color: TEAL,
-            shape: [12., 0.14, 0.34, side],
+            position: [side * 0.67, 0.12],
+            color: [0.09, 0.24, 0.19, 0.62],
+            shape: [12., 0.09, 0.23, side],
         });
     }
-    level_cube(instances, n, 0.098, r, aspect, ROSE);
+    level_cube(instances, n, 0.12, r, aspect, ROSE);
     if n < LEVEL_COUNT {
-        level_cube(instances, n + 1, 0.54, r * 0.52, aspect, WALNUT);
+        level_cube(instances, n + 1, 0.55, r * 0.50, aspect, WALNUT);
     }
     let hoop = 0.095_f32.min(aspect * 0.21);
     patch(instances, [0., -0.315], [hoop / aspect, hoop], VELVET, 16.);
@@ -202,7 +235,7 @@ pub(crate) fn canvas(
     // The final instance uses the board pipeline, including its matte ground.
     out.push(Instance {
         position: center,
-        color: [0.033, 0.034, 0.036, 1.],
+        color: LINEN,
         shape: [0., size[0], size[1], side as f32],
     });
 }
@@ -222,7 +255,8 @@ mod tests {
             assert_eq!(ground.position, center);
             assert_eq!(ground.shape, [0., size[0], size[1], 128.]);
             assert!((rim.shape[1] * aspect - rim.shape[2]).abs() < 1e-6);
-            assert!(ground.color[..3].iter().all(|&v| (0.03..0.04).contains(&v)));
+            assert_eq!(ground.color, LINEN);
+            assert!((ground.shape[1] * aspect - ground.shape[2]).abs() < 1e-6);
         }
     }
 

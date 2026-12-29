@@ -1,5 +1,9 @@
 @group(0) @binding(0) var ui_font: texture_2d<f32>;
 @group(0) @binding(1) var ui_sampler: sampler;
+@group(0) @binding(2) var wine_material: texture_2d<f32>;
+@group(0) @binding(3) var material_sampler: sampler;
+@group(0) @binding(4) var linen_material: texture_2d<f32>;
+@group(0) @binding(5) var linen_sampler: sampler;
 
 struct Instance {
     @location(0) position: vec2<f32>,
@@ -48,41 +52,72 @@ fn blossom(p: vec2<f32>, scale: f32) -> vec2<f32> {
     return vec2(mask,0.77+0.24*(1.-r)+rib+0.10*cos(angle*5.));
 }
 fn weave(pixel: vec2<f32>) -> f32 {
-    let thread = abs(fract(pixel*0.25)-vec2(0.5));
-    return (thread.x+thread.y-0.5)*0.17;
+    let p = pixel / 384.0;
+    return 0.008*sin(p.x*6.283+p.y*1.7)+0.006*cos(p.y*6.283-p.x*1.3);
 }
 // The opaque backdrop covers the entire surface. Keep its fragment stage
 // independent of the UI material selection.
 @fragment fn fragment_backdrop(in: Vertex) -> @location(0) vec4<f32> {
     let p = in.uv;
-    let light = 1.08 + 0.11*p.y - 0.21*dot(p,p) + weave(in.clip.xy);
-    return vec4(in.color.rgb*light, 1.);
+    let velvet = textureSample(wine_material, material_sampler, in.clip.xy / 256.0).r;
+    let nap = 0.82 + 0.50*velvet;
+    let light = 1.04 + 0.09*p.y - 0.13*dot(p,p) + weave(in.clip.xy);
+    return vec4(in.color.rgb*nap*light, 1.);
 }
 @fragment fn fragment(in: Vertex) -> @location(0) vec4<f32> {
     let p = in.uv;
     var c = in.color.rgb;
+    if in.kind > 25.5 && in.kind < 26.5 {
+        // Deep teal velvet with an independent, low contrast gold running seam.
+        let q = abs(p)-vec2(0.82,0.82);
+        let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);
+        if edge>0.18 { discard; }
+        let fabric = textureSample(wine_material, material_sampler, in.clip.xy / 256.0).r;
+        let seam = 1.-smoothstep(0.010,0.024,abs(edge-0.090));
+        let dash = 0.60+0.40*smoothstep(-0.12,0.16,cos((p.x+p.y)*52.));
+        c *= (0.87+0.16*p.y-0.04*p.x)*(0.82+0.42*fabric);
+        c += vec3(0.74,0.48,0.20)*seam*dash*0.42;
+        return vec4(c, in.color.a*(1.-smoothstep(0.15,0.19,edge)));
+    }
+    if in.kind > 26.5 && in.kind < 27.5 {
+        // Flax panels and secondary controls share one softly woven material.
+        let q = abs(p)-vec2(0.82,0.82);
+        let edge=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.);
+        if edge>0.18 { discard; }
+        let fabric = textureSample(linen_material, linen_sampler, in.clip.xy / 256.0).r;
+        let seam = 1.-smoothstep(0.010,0.024,abs(edge-0.090));
+        let dash = 0.58+0.42*smoothstep(-0.12,0.16,cos((p.x+p.y)*52.));
+        c *= (0.88+0.14*p.y-0.04*p.x)*(0.82+0.42*fabric);
+        c += vec3(0.37,0.22,0.09)*seam*dash*0.25;
+        c -= vec3(0.07,0.04,0.02)*smoothstep(0.05,0.17,edge);
+        return vec4(c, in.color.a*(1.-smoothstep(0.15,0.19,edge)));
+    }
     if in.kind > 24.5 {
         let r = length(p);
         if r>1. { discard; }
         return vec4(mix(vec3(0.042,0.012,0.006),c,smoothstep(0.83,0.93,r))*(0.85+0.25*p.y),1.);
     }
     if in.kind > 23.5 {
-        // Stitched linen patch. Measure the piping in physical pixels.
+        // Stitched linen icon and badge patches with low contrast cloth relief.
+        let fabric = textureSample(linen_material, linen_sampler, in.clip.xy / 256.0).r;
         let half_size = 1. / max(fwidth(p),vec2(0.0001));
         let q = abs(p)*half_size;
         let radius = min(half_size.x,half_size.y)*0.25;
         let d = q-half_size+vec2(radius);
         let edge = radius-length(max(d,vec2(0.)))-min(max(d.x,d.y),0.);
         let hem = 1.-smoothstep(0.55,1.55,abs(edge-radius*0.48));
-        let stitch = smoothstep(0.20,0.36,fract((q.x+q.y)/max(5.,radius*0.54)));
-        let light = 0.99+0.14*p.y-0.09*dot(p,p)+weave(in.clip.xy);
+        let stitch = smoothstep(0.20,0.36,fract((q.x+q.y)/max(7.,radius*0.74)));
+        let light = (0.98+0.12*p.y-0.08*dot(p,p)+weave(in.clip.xy))*(0.84+0.33*fabric);
         let bevel = 0.52+0.48*smoothstep(0.,radius*0.36,edge);
         return vec4(mix(c*light*bevel,select(vec3(0.35,0.12,0.04),vec3(0.94,0.68,0.32),c.r<0.1),hem*stitch),smoothstep(0.,1.3,edge));
     }
     if in.kind > 10.5 && in.kind < 11.5 {
-        let glyph = u32(in.pattern + 0.5);
+        let code = u32(in.pattern + 0.5);
+        let serif = code >= 2048u;
+        let glyph = code - select(0u,2048u,serif);
+        let face_offset = select(0.,1056.,serif);
         let tile = vec2<f32>(f32(glyph % 16u) * 80., f32(glyph / 16u) * 96.);
-        let uv = (tile + vec2((p.x+1.)*40., (1.-p.y)*48.)) / vec2(1280.,1056.);
+        let uv = (tile + vec2((p.x+1.)*40., (1.-p.y)*48. + face_offset)) / vec2(1280.,2112.);
         let alpha = textureSampleLevel(ui_font, ui_sampler, uv, 0.).r;
         return vec4(c, alpha);
     } else if in.kind > 22.5 {
@@ -90,11 +125,12 @@ fn weave(pixel: vec2<f32>) -> f32 {
         let q = abs(p) - vec2(0.82);
         let edge = length(max(q, vec2(0.))) + min(max(q.x, q.y), 0.);
         let rim = smoothstep(0.015,0.14,edge);
-        let light = 1.15+0.19*p.y-0.12*p.x+weave(in.clip.xy);
-        let bevel = 0.81+0.44*(p.y-p.x);
+        let fabric = textureSample(wine_material, material_sampler, in.clip.xy / 256.0).r;
+        let light = 1.10+0.15*p.y-0.08*p.x+weave(in.clip.xy);
+        let bevel = 0.84+0.37*(p.y-p.x);
         let cord = 1.-smoothstep(0.008,0.025,abs(edge+0.035));
-        let twist = 0.82+0.18*cos((p.x+p.y)*100.);
-        let face = c*light*mix(1.,bevel,rim);
+        let twist = 0.91+0.09*cos((p.x+p.y)*38.);
+        let face = c*light*(0.84+0.34*fabric)*mix(1.,bevel,rim);
         let piping = vec3(0.94,0.64,0.26)*twist;
         return vec4(mix(face,piping,cord),in.color.a*(1.-smoothstep(0.15,0.18,edge)));
     } else if in.kind > 21.5 {
@@ -183,11 +219,8 @@ fn weave(pixel: vec2<f32>) -> f32 {
         let shade = 0.80+0.15*q.y+0.12*vein+0.035*cos(q.x*75.+q.y*25.);
         return vec4(c*shade,in.color.a*max(stem,leaves));
     } else if in.kind < 0.5 {
-        let uv = p*125.;
-        let detail = 1.-smoothstep(0.25,0.9,max(fwidth(uv.x),fwidth(uv.y)));
-        let warp = cos(uv.x*6.2831853);
-        let weft = cos(uv.y*6.2831853);
-        c *= 0.96 + detail*(0.035*warp + 0.025*weft + 0.018*warp*weft);
+        let fabric = textureSample(linen_material, linen_sampler, in.clip.xy / 256.0).r;
+        c *= 0.82 + 0.50*fabric;
     } else if in.kind < 1.5 {
         // One pixel is one rounded loop of yarn.
         let cell = p;
@@ -224,7 +257,8 @@ fn weave(pixel: vec2<f32>) -> f32 {
             if length(max(abs(p)-vec2(0.925),vec2(0.)))>0.075 {discard;}
         } else if edge>0.18 {discard;}
         if in.kind>7.5 {
-            c *= 0.94+0.12*sin(145.*(p.x+p.y)+3.*sin(7.*p.y))+0.18*p.y;
+            let grain = sin(p.x*11.+sin(p.y*4.))*0.025+cos(p.x*23.+p.y*2.)*0.012;
+            c *= 0.98+grain+0.10*p.y;
             if max(abs(p.x),abs(p.y))>0.98 {c *= 0.62;}
         } else if in.kind>6.5 {
             let lip = smoothstep(0.10,0.17,edge);

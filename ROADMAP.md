@@ -316,3 +316,17 @@ Publish automatically after successful main CI, including Android smoke and upgr
 - [x] Trace maple.r8 through spool.rs and spool.wgsl. Update material shading,
   shared controls and the smaller successor cube without changing game state.
 - [ ] Recheck sustained performance on a physical handset after this art pass.
+
+## v0.18 · textile and menu refinement
+
+- [x] Record the owner's scope for softer raised stitches, deeper burgundy
+  fabric, natural maple, refined type and tighter menu spacing. Keep palette
+  data, rules, campaign, layout revisions and saves unchanged.
+- [x] Add deterministic independent velvet, linen and maple material maps with
+  source and provenance. Pack Noto Sans Bold and Noto Serif Bold in one atlas.
+- [x] Keep the board square and make rack hit cells square in physical pixels
+  across portrait ratios while preserving shared spool geometry and scale.
+- [ ] Inspect the signed Android smoke screenshots and consecutive live
+  winding frames after CI passes. Do not use emulator FPS as device evidence.
+- [ ] Verify the art pass on physical Android; the previous build's reported
+  smooth performance does not certify the revised rendering.

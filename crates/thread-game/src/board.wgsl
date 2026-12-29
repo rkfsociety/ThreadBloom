@@ -1,4 +1,6 @@
 @group(0) @binding(0) var board: texture_2d<f32>;
+@group(0) @binding(1) var linen_material: texture_2d<f32>;
+@group(0) @binding(2) var linen_sampler: sampler;
 struct Instance {
     @location(0) center: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -29,38 +31,42 @@ struct Vertex {
     let rim = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);
     if rim>0.11 {discard;}
     let x = min(i32(grid.x), side-1);
+    let linen = textureSample(linen_material, linen_sampler, v.clip.xy / 256.0).r;
+    let ground = v.ground * (0.82 + 0.25 * linen);
     let control = textureLoad(board, vec2(x,128), 0);
     let cell = vec2(grid.x, grid.y + control.r);
     let y = i32(floor(cell.y));
-    if y >= side { return v.ground; }
+    if y >= side { return ground; }
     let texel = textureLoad(board, vec2(x,y), 0);
-    if texel.a < 0.5 { return v.ground; }
+    if texel.a < 0.5 { return ground; }
     var p = fract(cell)*2.-1.;
     if i32(round(control.g*255.)) == y+1 {
         p /= max(control.b, 0.001);
-        if max(abs(p.x),abs(p.y)) > 1. { return v.ground; }
+        if max(abs(p.x),abs(p.y)) > 1. { return ground; }
     }
-    // Two diagonally plied cotton bundles form a soft embroidered cross.
-    // The local fibers have a matte diffuse response, not white bead highlights.
+    // Two short, rounded cotton bundles make a raised cross with clean gaps.
     let a = vec2((p.x+p.y)*0.7071,(p.x-p.y)*0.7071);
     let b = vec2(a.y,a.x);
-    let da = length(vec2(a.y*1.98,max(abs(a.x)-0.79,0.)*1.68));
-    let db = length(vec2(b.y*1.98,max(abs(b.x)-0.79,0.)*1.68));
-    let ta = 1.-smoothstep(0.72,1.0,da);
-    let tb = 1.-smoothstep(0.72,1.0,db);
-    let relief = 1.-smoothstep(0.30,1.15,footprint);
-    let contact = 1.-smoothstep(0.80,1.34,da);
-    let lower = (0.29 + 0.92*max(0.,1.-db*db))*(1.-0.45*contact);
-    let upper = 0.23 + 1.18*max(0.,1.-da*da) - 0.29*a.y;
-    let detail = 1.-smoothstep(0.12,0.65,footprint);
+    let da = length(vec2(a.y*2.55,max(abs(a.x)-0.64,0.)*1.78));
+    let db = length(vec2(b.y*2.55,max(abs(b.x)-0.64,0.)*1.78));
+    let ta = 1.-smoothstep(0.76,1.02,da);
+    let tb = 1.-smoothstep(0.76,1.02,db);
+    let relief = 1.-smoothstep(0.36,1.22,footprint);
+    let contact = 1.-smoothstep(0.82,1.18,da);
+    let top_a = sqrt(max(0.,1.-min(1.,a.y*a.y*6.2)));
+    let top_b = sqrt(max(0.,1.-min(1.,b.y*b.y*6.2)));
+    let lower = (0.72 + 0.37*top_b - 0.10*b.y)*(1.-0.28*contact);
+    let highlight = exp(-pow((a.y+0.12)*3.2,2.));
+    let upper = 0.73 + 0.34*top_a - 0.10*a.y + 0.10*highlight;
+    let detail = 1.-smoothstep(0.10,0.58,footprint);
     let strand = select(b,a,ta>0.5);
-    let fibers = detail*0.105*cos(strand.y*22.+strand.x*8.);
+    let fibers = detail*0.022*cos(strand.y*7.+strand.x*2.5);
     let braid = mix(lower*tb,upper,ta)+fibers*max(ta,tb);
-    let sheen = mix(tb*0.7*max(0.,1.-abs(b.y+0.13)*3.),
-                    max(0.,1.-abs(a.y+0.14)*3.),ta);
-    let inset = 1.-0.18*smoothstep(0.063,0.115,rim);
-    // Fade the gaps with the relief as individual strands become subpixel.
+    let sheen = mix(tb*0.45*max(0.,1.-abs(b.y+0.12)*3.2),
+                    max(0.,1.-abs(a.y+0.12)*3.2),ta);
+    let inset = 1.-0.10*smoothstep(0.063,0.115,rim);
     let gap = (1.-ta)*(1.-tb)*relief;
-    let yarn = inset*texel.rgb*mix(1.,braid,relief)+vec3(0.135,0.118,0.092)*sheen*relief;
-    return vec4(yarn + gap*v.ground.rgb*(1.-0.32*(1.-smoothstep(0.9,1.39,min(da,db)))),1.);
+    let yarn = inset*texel.rgb*mix(0.98,braid,relief)+texel.rgb*0.12*sheen*relief;
+    let occlusion = 1.-0.16*(1.-smoothstep(0.9,1.30,min(da,db)));
+    return vec4(yarn + gap*ground.rgb*occlusion,1.);
 }

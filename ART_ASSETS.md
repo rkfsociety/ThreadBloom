@@ -21,6 +21,18 @@ Independent sRGB layers in art/review/atelier. Transparent edges with straight a
 
 OpenAI ImageGen produced the initial isolated objects from text. The revised neutral maple body was generated separately and masked to its silhouette. Partially transparent edges sample nearby opaque material. Each object was extracted on its own transparent canvas with ImageMagick, alpha cleaned, trimmed, resized and padded. No interface images were used. The deterministic [compositor](art/review/atelier/render.cjs) builds the timber hoop, cloth, recesses, seam, control glyphs, type and badges separately. Run `node art/review/atelier/render.cjs` with @napi-rs/canvas, sharp and Noto Sans/Serif. It reads the six original PNGs and assets/levels/bloom.json. The two opaque cloth swatches are regenerated each run.
 
+## v0.18 · live textile material maps
+
+The renderer now uses separate original grayscale material maps documented in
+[`assets/materials/README.md`](assets/materials/README.md). A deterministic
+Python source creates the repeat-safe velvet nap and low-contrast linen weave
+tiles, plus the small longitudinal maple shaft grain. The maps are not derived
+from the user's reference screenshots or any screen composite.
+
+The Android wordmark uses Noto Serif Bold and controls use Noto Sans Bold.
+Both font families are SIL Open Font License 1.1; their license is shipped in
+the Android assets alongside the existing Noto license.
+
 Review fixture for level one uses the first 23 bottom stitches on a 32-thread spool, exposing linen at the top after gravity. The 48×48 board is 624 px square. Rasterize two rounded overlapping strands with 4×4 subpixel samples on a 13 px pitch. The enlarged floss swatch remains independent. Cells are 80 px apart and every gameplay body uses the same 63 px height. The enlarged menu emblem and material proof use the same proportions. Counters are a final type layer. These images do not certify Android animation, performance or solver behaviour.
 
 Inspect at native scale and reduced size. Require clear outermost PNG rows and columns, zero RGB at zero alpha and no fringe on light or wine cloth. Use alpha-aware resizing. Never resize a finished screen into a game asset.

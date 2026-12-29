@@ -241,7 +241,8 @@ impl Game {
             }
             return;
         }
-        if let Some(i) = play::hit(&self.level, nx, ny) {
+        let aspect = gpu.config.width as f32 / gpu.config.height as f32;
+        if let Some(i) = play::hit(&self.level, nx, ny, aspect) {
             if !self.state.unlocked(&self.level, i) || self.state.slots.iter().all(Option::is_some)
             {
                 return;

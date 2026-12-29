@@ -1,6 +1,16 @@
 # ThreadBloom · Premium Embroidery / Handmade Atelier
 
-Owner directive for 0.15.4. Cotton 01 is cancelled. Do not reuse its artwork, prompts or layouts. This new direction awaits approval. Keep the client and campaign unchanged.
+Owner directive for 0.15.4. Cotton 01 is cancelled. Do not reuse its artwork, prompts or layouts. The current authorization is recorded in the v0.18 section below. Keep the campaign unchanged.
+
+## Owner direction · v0.18 visual continuation
+
+The owner requested a deeper burgundy textile backdrop, softer raised cotton
+crosses, more legible live winding, natural maple grain, a refined type system
+and a tighter menu composition. This authorizes those renderer and presentation
+changes, including independent material maps and the Noto Sans Bold / Noto
+Serif Bold atlases. Preserve the existing palette data, board and rack geometry,
+spool scale, game rules, campaign, layout revisions and saves. Do not use any
+review composite or crop as a runtime asset.
 
 ## Material and colour
 
