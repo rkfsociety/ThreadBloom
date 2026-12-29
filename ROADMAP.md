@@ -326,8 +326,9 @@ Publish automatically after successful main CI, including Android smoke and upgr
   source and provenance. Pack Noto Sans Bold and Noto Serif Bold in one atlas.
 - [x] Keep the board square and make rack hit cells square in physical pixels
   across portrait ratios while preserving shared spool geometry and scale.
-- [ ] Inspect the signed Android smoke screenshots and consecutive live
-  winding frames after CI passes. Owner instruction skips synthetic emulator
-  FPS probes; retain signed APK functional smoke and upgrade validation.
+- [x] Inspect the signed Android smoke screenshots and all ten consecutive
+  live winding frames in [successful CI run 52541400255](https://github.com/rkfsociety/ThreadBloom/actions/runs/52541400255).
+  The signed v0.18.0 release passed functional smoke and upgrade validation.
+  This visual review is emulator-only; no synthetic emulator FPS probe ran.
 - [ ] Verify the art pass on physical Android; the previous build's reported
   smooth performance does not certify the revised rendering.
