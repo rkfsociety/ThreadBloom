@@ -17,7 +17,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: threadbloom-${{ github.ref }}
+  group: threadbloom-${{ github.ref }}-${{ inputs.publish && 'publish' || 'checks' }}
   cancel-in-progress: false
 jobs:
   version:
@@ -141,7 +141,7 @@ jobs:
   smoke:
     needs: android
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2

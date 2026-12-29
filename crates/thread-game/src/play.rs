@@ -885,6 +885,24 @@ mod tests {
     }
 
     #[test]
+    fn winding_preserves_rims_and_handles_parallel_fills() {
+        for slots in [1, 5, 8] {
+            for capacity in [30, 32, 45, 64, 128] {
+                for tick in 0..=capacity * 4 {
+                    for slot in 0..slots {
+                        let t = (tick + slot) as f32 / (capacity * 4) as f32;
+                        let shape = spool_shape(slot, 0.05, 0.45, t);
+                        let y = (shape[3] - 0.5) * 1.13;
+                        assert!(y.abs() + 0.029 < 0.60);
+                        assert_eq!(shape[2], 0.05);
+                        assert_eq!(shape[3], t.min(1.));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn winding_catches_up_after_slow_frames() {
         let level = thread_core::builtin_level(0);
         let mut fast = State::new(&level);
