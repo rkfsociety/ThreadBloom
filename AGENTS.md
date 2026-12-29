@@ -14,7 +14,7 @@
 - Work directly on main without force-pushing or overwriting unrelated changes. Never create pull requests or temporary branches unless the user explicitly requests them. Validate before publication; do not strip the previous release on failure.
 
 - Current campaign winding scans the exposed bottom row from left to right, skipping unsuitable colors and respecting dependencies, one target per eligible slot per round. Use the same target selector in the solver and client; preserve historical tap-only replay and immutable older layouts.
-- Keep the burgundy textile, carved wood and linen surface, soft cotton stitches, identical rigid spool geometry/material/physical scale in rack, flight and slots, and a single compact gameplay menu. No board markers, hint labels, slot counts or rack dashes. Only queued holes show a small remaining count.
+- Keep soft cotton stitches, identical rigid spool geometry/material/physical scale in rack, flight and slots, and a single compact gameplay menu. No board markers, hint labels, slot counts or rack dashes. Only queued holes show a small remaining count.
 - A visual change requires Android screenshots at portrait sizes and a sequence of actual flight/winding frames. Green tests alone do not certify visual quality. Do not expand the campaign without an explicit request.
 
 ## Current campaign and presentation
@@ -34,7 +34,7 @@
 ## Material, locale and frame pacing
 
 - Treat palettes as game data. Apply presentation-only chroma/lighting, never
-  blanch locked yarn, and keep the wooden rim, cotton wraps and spool scale
+  blanch locked yarn, and keep the rigid rim, cotton wraps and spool scale
   identical between rack, flight, active slot and retirement.
 - Keep the art provenance and atlas layout documented in ARCHITECTURE.md. The offline preview fixtures are development-only.
 - Resolve System language from Android configuration (RU, otherwise EN).
@@ -52,7 +52,7 @@
 - Keep revision-four assets immutable for existing runs. New campaign data
   must use the shared global scan, distributed holes, and an OKLab minimum
   distance of 0.095; certify all 12 witnesses and keep original pixel indices.
-- Empty rigid spools have stitch-colored flanges and a wooden spindle. Yarn
+- Empty rigid spools have stitch-colored flanges and a matte spindle. Yarn
   grows only during active winding. Availability is shown by cell depth and
   light or dark sockets. No tap highlight. Keep equal cell and spool sizes across queues, rack and active slots.
 - Keep Android free of custom picture loading. Validate fixed Home and square canvas on 720×1600 Android screenshots, the actual winding frames, locked/available
@@ -77,3 +77,9 @@
 - Keep material preparation offline and reuse GPU resources. Check RU/EN,
   pulse extremes and static surroundings. Preserve square canvas geometry,
   uniform spool scale and all current campaign data and mechanics.
+
+## ThreadBloom v0.15.4 · art direction
+
+- All visual work must follow [ART_STYLE.md](ART_STYLE.md), [ART_ASSETS.md](ART_ASSETS.md) and [ART_PROMPTS.md](ART_PROMPTS.md). These supersede earlier conflicting material and palette guidance. Use original artwork only, never existing references or fragments.
+- Cotton 01 is pending explicit project owner approval. Keep it in art/review/0.15.4 only. Do not integrate it into the game, tag or publish 0.15.4 before approval. Preserve mechanics and campaign.
+- Only the project owner's explicit consent permits changing the approved style, including its base prompt, palette, materials and geometry. Record the decision and scope before making changes.

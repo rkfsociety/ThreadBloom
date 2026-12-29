@@ -284,3 +284,8 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   blocked cell and replace angular grain with directional well lighting.
 - [x] Shade crossing yarn and soften contact edges in existing shader passes.
 - [ ] Inspect portrait winding captures and measure sustained 60 FPS on hardware.
+
+## 0.15.4 · art review
+
+- [x] Document Cotton 01 and verify dimensions, alpha and reduced preview of 16 independent sprites.
+- [ ] Obtain explicit owner approval before rollout or release. Android presentation remains unchanged.

@@ -77,3 +77,7 @@ ornaments and controls as independent instances. Only the button instance
 range scales around PLAY_Y. All copy and counters use the existing Noto Sans
 R8 atlas (1280×1056, 16 columns of 80×96 glyphs). The earlier full-screen
 texture and embedded masks are removed. See [asset specifications](assets/ui/README.md).
+
+## 0.15.4 · offline art review
+
+[Provenance and sprite layout](ART_ASSETS.md) cover the standalone PNG studies in art/review/0.15.4. No shipping atlas, renderer or gameplay data changes.
