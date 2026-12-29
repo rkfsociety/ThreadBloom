@@ -1,0 +1,82 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atelier · тест намотки</title>
+<style>body{background:#471022;color:#fff6e6;font:17px system-ui;margin:1.5em}canvas{display:block;width:100%;max-width:720px}button{padding:1em;border-radius:1em}pre{white-space:pre-wrap}</style>
+<h2>Намотка · 8 катушек</h2>
+<p>Две серии по 60 секунд с прогревом 5 секунд. Оставьте экран открытым. Результат относится к браузеру на этом устройстве. Нагрев измеряется отдельно.</p>
+<canvas id="view" width="720" height="160"></canvas>
+<button disabled id="go">Запустить сравнение</button><pre id="report"></pre>
+<script>
+const view=document.querySelector('#view'),go=document.querySelector('#go'),report=document.querySelector('#report')
+async function init(){
+ const gl=view.getContext('webgl2',{alpha:false,antialias:false})
+ if(!gl)throw Error('WebGL 2 недоступен')
+ const program=gl.createProgram()
+ function attach(type,source){
+  const shader=gl.createShader(type)
+  gl.shaderSource(shader,source);gl.compileShader(shader)
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader))
+  gl.attachShader(program,shader)
+ }
+ attach(gl.VERTEX_SHADER,`#version 300 es
+ out vec2 uv;
+ void main(){
+  uv=vec2(float(gl_VertexID&1),float(gl_VertexID>>1));
+  vec2 p=vec2(60.+float(gl_InstanceID)*80.,48.)+uv*vec2(41.,63.);
+  gl_Position=vec4((p/vec2(720.,160.)*2.-1.)*vec2(1.,-1.),0.,1.);
+ }`)
+ attach(gl.FRAGMENT_SHADER,`#version 300 es
+ precision highp float;
+ in vec2 uv;
+ uniform sampler2D body,filled,phase;
+ uniform float progress;
+ out vec4 color;
+ void main(){
+  vec4 c=texture(body,uv);
+  if(progress>=0.){
+   float t=texture(phase,uv).r;
+   c=mix(c,texture(filled,uv),smoothstep(t-.003,t+.003,progress));
+  }
+  color=vec4(c.rgb+vec3(.278,.063,.133)*(1.-c.a),1.);
+ }`)
+ gl.linkProgram(program)
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+ gl.useProgram(program)
+ for(const [i,name] of ['body','filled','phase'].entries()){
+  const im=new Image();im.src=['000-63.png','100-63.png','phase.png'][i];await im.decode()
+  gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE)
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)
+  for(const p of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.NEAREST)
+  gl.uniform1i(gl.getUniformLocation(program,name),i)
+ }
+ const progress=gl.getUniformLocation(program,'progress')
+ function draw(f){
+  gl.clearColor(.278,.063,.133,1);gl.clear(gl.COLOR_BUFFER_BIT)
+  gl.uniform1f(progress,f);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,8)
+ }
+ draw(-1);go.disabled=false
+ go.onclick=()=>{
+  go.disabled=true;report.textContent=''
+  let mode=0,start=0,last=0,dt=[]
+  function frame(now){
+   if(document.hidden||gl.isContextLost()||now-last>1500&&last){report.textContent+='Тест прерван';go.disabled=false;return}
+   if(!start)start=now
+   const elapsed=now-start
+   draw(mode?1.01*(elapsed%8000)/8000:-1)
+   if(elapsed>=5000&&last)dt.push(now-last)
+   last=now
+   if(elapsed>=65000){
+    dt.sort((a,b)=>a-b)
+    const fps=1000*dt.length/dt.reduce((a,b)=>a+b,0)
+    report.textContent+=(mode?'Намотка':'Пустые')+' · '+fps.toFixed(1)+' FPS · p95 '+dt[Math.floor(.95*dt.length)].toFixed(2)+' мс\n'
+    if(mode){go.disabled=false;return}
+    mode=1;start=last=0;dt=[]
+   }
+   requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+ }
+}
+init().catch(e=>report.textContent=e.message)
+</script></html>

@@ -36,3 +36,7 @@ Run node art/review/atelier/check.cjs after rendering. For animation, create an 
 [Review directory](art/review/atelier/spool-study) · [Transparent](art/review/atelier/spool-study/transparent.png) · [Ivory](art/review/atelier/spool-study/ivory.png) · [Wine](art/review/atelier/spool-study/wine.png) · [720×1600 layout](art/review/atelier/spool-study/phone.png)
 
 Run node art/review/atelier/spool-study/build.cjs with sharp and @napi-rs/canvas. The original Atelier body and yarn stay untouched. Each 205×312 straight-alpha PNG uses one neutral wooden layer with softened highlights and corrected edge colour. The visible yarn varies through 000, 025, 050, 075 and 100 percent using a stationary texture. The -63 suffix marks 41×63 exports. The phone sheet uses a checkerboard to represent transparency and shows the reduced exports at 1:1 on both backgrounds. No client imports.
+
+## Continuous winding review
+
+[Five stages, native-size exports, video and checks](art/review/atelier/spool-study/helix/README.md). The neutral maple base is visually accepted. This standalone technical study supersedes the earlier fill demonstration for review only. No shipping assets changed.
