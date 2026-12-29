@@ -291,3 +291,5 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 - [ ] Owner approval before client changes. Verify Android captures, winding and frame pacing before release.
 
 - [x] Second offline review. Verify 11 PNG alpha channels, light and dark composites, 720×1600 sheets and fill demonstration. Check identical bounds for 8 Bloom colours at 33 fill fractions. Final art approval still pending.
+
+- [x] Prepare five offline spool fills and 63 px exports. Check shared body alignment, connected alpha masks and both review backgrounds. Await owner approval.

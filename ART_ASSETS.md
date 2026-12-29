@@ -30,3 +30,9 @@ Inspect at native scale and reduced size. Require clear outermost PNG rows and c
 [Spools](art/review/atelier/spools.jpg) and [components on light and dark grounds](art/review/atelier/parts.jpg) are 720×1600. [Winding](art/review/atelier/winding.mp4) shows a magnified view and a 63 px instance with the same fill. A curved mask rises over fixed strand spacing while the bundle gradually thickens. The material study does not simulate rotation or gameplay timing.
 
 Run node art/review/atelier/check.cjs after rendering. For animation, create an empty frames directory, set FRAMES to its absolute path for the render command and encode with `ffmpeg -framerate 30 -i frames/%d.jpg -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart winding.mp4`. No screenshots are used as source layers.
+
+## Neutral maple spool · owner review pending
+
+[Review directory](art/review/atelier/spool-study) · [Transparent](art/review/atelier/spool-study/transparent.png) · [Ivory](art/review/atelier/spool-study/ivory.png) · [Wine](art/review/atelier/spool-study/wine.png) · [720×1600 layout](art/review/atelier/spool-study/phone.png)
+
+Run node art/review/atelier/spool-study/build.cjs with sharp and @napi-rs/canvas. The original Atelier body and yarn stay untouched. Each 205×312 straight-alpha PNG uses one neutral wooden layer with softened highlights and corrected edge colour. The visible yarn varies through 000, 025, 050, 075 and 100 percent using a stationary texture. The -63 suffix marks 41×63 exports. The phone sheet uses a checkerboard to represent transparency and shows the reduced exports at 1:1 on both backgrounds. No client imports.
