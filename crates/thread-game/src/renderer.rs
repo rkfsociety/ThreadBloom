@@ -686,8 +686,12 @@ impl Gpu {
                 .any(|(previous, current)| !previous.matches(current));
         if spool_changed {
             self.spool_instances.clear();
-            self.spool_instances
-                .extend(self.spool_scratch.iter().copied().map(spool::Instance::from));
+            self.spool_instances.extend(
+                self.spool_scratch
+                    .iter()
+                    .copied()
+                    .map(spool::Instance::from),
+            );
             if !self.spool_instances.is_empty() {
                 self.queue.write_buffer(
                     &self.spool_buffer,
