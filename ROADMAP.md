@@ -327,6 +327,7 @@ Publish automatically after successful main CI, including Android smoke and upgr
 - [x] Keep the board square and make rack hit cells square in physical pixels
   across portrait ratios while preserving shared spool geometry and scale.
 - [ ] Inspect the signed Android smoke screenshots and consecutive live
-  winding frames after CI passes. Do not use emulator FPS as device evidence.
+  winding frames after CI passes. Owner instruction skips synthetic emulator
+  FPS probes; retain signed APK functional smoke and upgrade validation.
 - [ ] Verify the art pass on physical Android; the previous build's reported
   smooth performance does not certify the revised rendering.
