@@ -59,6 +59,7 @@ pub(crate) struct Gpu {
     queue: wgpu::Queue,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    backdrop_pipeline: wgpu::RenderPipeline,
     font_bindings: wgpu::BindGroup,
     instances: wgpu::Buffer,
     capacity: usize,
@@ -153,6 +154,25 @@ impl Gpu {
             }),
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview: None, cache: None,
         });
+        let backdrop_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Opaque textile backdrop"), layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader, entry_point: Some("vertex"), compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader, entry_point: Some("fragment_backdrop"), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(), depth_stencil: None,
+            multisample: Default::default(), multiview: None, cache: None,
+        });
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Noto Sans UI atlas"),
             size: wgpu::Extent3d {
@@ -219,6 +239,7 @@ impl Gpu {
             queue,
             config,
             pipeline,
+            backdrop_pipeline,
             font_bindings,
             instances,
             capacity,
@@ -721,11 +742,14 @@ impl Gpu {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            pass.set_vertex_buffer(0, self.instances.slice(..));
+            // The first instance is always the opaque, full-screen backdrop.
+            pass.set_pipeline(&self.backdrop_pipeline);
+            pass.draw(0..6, 0..1);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.font_bindings, &[]);
-            pass.set_vertex_buffer(0, self.instances.slice(..));
             if let Some(index) = board_index {
-                pass.draw(0..6, 0..index);
+                pass.draw(0..6, 1..index);
                 pass.set_pipeline(&self.board.pipeline);
                 pass.set_bind_group(0, &self.board.bindings, &[]);
                 pass.draw(0..6, index..index + 1);
@@ -733,7 +757,7 @@ impl Gpu {
                 pass.set_bind_group(0, &self.font_bindings, &[]);
                 pass.draw(0..6, index + 1..spool_start);
             } else {
-                pass.draw(0..6, 0..spool_start);
+                pass.draw(0..6, 1..spool_start);
             }
         }
         let spool_count = self.spool_scratch.len() as u32;

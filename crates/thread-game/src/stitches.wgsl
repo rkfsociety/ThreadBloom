@@ -51,6 +51,13 @@ fn weave(pixel: vec2<f32>) -> f32 {
     let thread = abs(fract(pixel*0.25)-vec2(0.5));
     return (thread.x+thread.y-0.5)*0.095;
 }
+// The opaque backdrop covers the entire surface. Keep its fragment stage
+// independent of the UI material selection.
+@fragment fn fragment_backdrop(in: Vertex) -> @location(0) vec4<f32> {
+    let p = in.uv;
+    let light = 1.08 + 0.11*p.y - 0.21*dot(p,p) + weave(in.clip.xy);
+    return vec4(in.color.rgb*light, 1.);
+}
 @fragment fn fragment(in: Vertex) -> @location(0) vec4<f32> {
     let p = in.uv;
     var c = in.color.rgb;

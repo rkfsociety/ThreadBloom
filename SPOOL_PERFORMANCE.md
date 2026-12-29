@@ -26,6 +26,8 @@ frame rates therefore do not establish the spool shader as the sole cause.
   position, color, shape or fill changes. Grow it only when capacity is exceeded.
 - Retain the depth-tested spool pass and the existing transparency behavior.
   The board, UI and thread passes still have their own overdraw and cost.
+- Draw the opaque full-screen backdrop with a dedicated fragment entry point.
+  Its lighting and weave equations are unchanged.
 
 At full fill the detailed yarn still has 1,920 triangles per spool. At half
 fill it submits 960. The reduced mesh still has 320 yarn segments and 352 body
@@ -37,8 +39,9 @@ driver. There is no explicit per-frame GPU wait in the client.
 ## Measurement
 
 The disposable CI probes build the pinned baseline and current renderer with
-the same scene, detailed geometry and timing. They compare the scene without
-spools with 1, 5 and 8 bare, filled and animated spools. The reported CPU render
+the same scene, detailed geometry and timing. They isolate surface clear,
+backdrop and board draws, then compare the scene without spools with 1, 5 and
+8 bare, filled and animated spools. The reported CPU render
 time includes surface acquisition, submission and presentation. Frame intervals
 are wall-clock measurements, and no GPU timestamp is collected. The video
 fixture renders eight animated spools and diagnostic strands. The signed

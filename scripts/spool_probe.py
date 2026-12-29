@@ -12,13 +12,13 @@ import time
 
 ROOT = Path("crates/thread-game/src")
 BASELINE = "0fb3d709720488fde962952cb82ce352e25b0bfa"
-FILES = ("renderer.rs", "spool.rs", "spool.wgsl")
+FILES = ("renderer.rs", "spool.rs", "spool.wgsl", "stitches.wgsl")
 
 # The same scene and timing are used for both implementations. This is a
 # renderer fixture, not a gameplay replay. No probe code is in the shipped APK.
 PROBE = r"""
 #[derive(Clone, Copy, PartialEq)]
-enum ProbeMode { Hidden, Bare, Filled, Animated, Video }
+enum ProbeMode { Clear, Backdrop, Board, Hidden, Bare, Filled, Animated, Video }
 
 struct Probe {
     start: std::time::Instant,
@@ -34,7 +34,10 @@ impl Probe {
             intervals: Vec::new(), cpu: Vec::new(), done: false }
     }
 }
-const PROBE_PHASES: [(ProbeMode, usize, &str, f64); 11] = [
+const PROBE_PHASES: [(ProbeMode, usize, &str, f64); 14] = [
+    (ProbeMode::Clear, 0, "clear", 10.),
+    (ProbeMode::Backdrop, 0, "backdrop", 10.),
+    (ProbeMode::Board, 0, "board", 10.),
     (ProbeMode::Hidden, 0, "hidden", 10.),
     (ProbeMode::Bare, 1, "bare-1", 10.),
     (ProbeMode::Bare, 5, "bare-5", 10.),
@@ -90,7 +93,8 @@ fn probe_scene(out: &mut Vec<Instance>, ui: &mut Vec<Instance>, level: &Level, a
         let scale = play::spool_scale(level, aspect);
         for i in 0..count {
             let fill = match mode {
-                ProbeMode::Hidden | ProbeMode::Bare => 0.,
+                ProbeMode::Clear | ProbeMode::Backdrop | ProbeMode::Board
+                | ProbeMode::Hidden | ProbeMode::Bare => 0.,
                 ProbeMode::Filled => 0.63,
                 ProbeMode::Animated | ProbeMode::Video =>
                     0.02 + 0.96 * ((elapsed as f32 / 4. + i as f32 / 8.).fract()),
@@ -130,6 +134,19 @@ fn probe_scene(out: &mut Vec<Instance>, ui: &mut Vec<Instance>, level: &Level, a
         }
     });
 }
+#[derive(Clone, Copy, PartialEq)]
+enum ProbeLayer { All, Clear, Backdrop, Board }
+fn probe_layer() -> ProbeLayer {
+    PROBE.with(|cell| {
+        let p = cell.borrow();
+        match PROBE_PHASES.get(p.phase).map(|phase| phase.0) {
+            Some(ProbeMode::Clear) => ProbeLayer::Clear,
+            Some(ProbeMode::Backdrop) => ProbeLayer::Backdrop,
+            Some(ProbeMode::Board) => ProbeLayer::Board,
+            _ => ProbeLayer::All,
+        }
+    })
+}
 fn probe_end(start: std::time::Instant) {
     PROBE.with(|cell| {
         let mut p = cell.borrow_mut();
@@ -155,6 +172,38 @@ def instrument(renderer):
             self.spool_scratch.sort_unstable_by(|a, b| a.shape[3].total_cmp(&b.shape[3]));
         }
 """ + anchor)
+    layer_anchor = "        let Some(surface) = &self.surface else {\n"
+    assert renderer.count(layer_anchor) == 1
+    renderer = renderer.replace(layer_anchor, """
+        let layer = if screen == play::Screen::Playing { probe_layer() } else { ProbeLayer::All };
+""" + layer_anchor)
+    # Isolate the clear, backdrop and board passes on the disposable build.
+    # Baseline uses the original combined UI draw.
+    if "self.backdrop_pipeline" in renderer:
+        draw = "            pass.draw(0..6, 0..1);"
+        assert renderer.count(draw) == 1
+        renderer = renderer.replace(draw, """
+            if matches!(layer, ProbeLayer::All | ProbeLayer::Backdrop) {
+                pass.draw(0..6, 0..1);
+            }""")
+        draw = "                pass.draw(0..6, 1..index);"
+        assert renderer.count(draw) == 1
+        renderer = renderer.replace(draw, """
+                if layer == ProbeLayer::All { pass.draw(0..6, 1..index); }""")
+    else:
+        draw = "                pass.draw(0..6, 0..index);"
+        assert renderer.count(draw) == 1
+        renderer = renderer.replace(draw, """
+                if layer == ProbeLayer::All { pass.draw(0..6, 0..index); }
+                else if layer == ProbeLayer::Backdrop { pass.draw(0..6, 0..1); }""")
+    for draw in (
+        "                pass.draw(0..6, index..index + 1);",
+        "                pass.draw(0..6, index + 1..spool_start);",
+    ):
+        assert renderer.count(draw) == 1
+        condition = ("matches!(layer, ProbeLayer::All | ProbeLayer::Board)"
+                     if "index..index" in draw else "layer == ProbeLayer::All")
+        renderer = renderer.replace(draw, f"                if {condition} {{ {draw.strip()} }}")
     renderer = renderer.replace(present, present + """
         if screen == play::Screen::Playing { probe_end(probe_start); }
 """)
@@ -245,7 +294,7 @@ def measure(version):
             break
         else:
             raise RuntimeError("Renderer probe timed out")
-        if sum("result=" in line for line in lines) != 10:
+        if sum("result=" in line for line in lines) != 13:
             raise RuntimeError("Incomplete renderer measurements")
         if recorder:
             if recorder.wait(timeout=30) != 0:
