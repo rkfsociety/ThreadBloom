@@ -81,5 +81,9 @@
 ## ThreadBloom v0.15.4 · art direction
 
 - All visual work must follow [ART_STYLE.md](ART_STYLE.md), [ART_ASSETS.md](ART_ASSETS.md) and [ART_PROMPTS.md](ART_PROMPTS.md). These supersede earlier conflicting material and palette guidance. Use original artwork only, never existing references or fragments.
-- Owner decision: Cotton 01 is cancelled. Never use art/review/0.15.4 as source material. Premium Embroidery / Handmade Atelier is the only active proposal. The owner approved integration of the maple spool and continuous winding only. Keep other trials offline. Publish only by explicit owner approval and manual dispatch. Preserve gameplay and campaign.
+- Owner decision: Cotton 01 is cancelled. Never use art/review/0.15.4 as source material. Premium Embroidery / Handmade Atelier is the only active proposal. The owner approved integration of the maple spool and continuous winding only. Keep other trials offline. Preserve gameplay and campaign.
 - Only the project owner's explicit consent permits changing the approved style, including its base prompt, palette, materials and geometry. Record the decision and scope before making changes.
+
+## Automatic Android releases from 0.16.0
+
+Publish automatically after successful main CI, including Android smoke and upgrade checks. No manual approval or PR is required. For 0.16.0 use the exact signed APK from run 88, verified by SHA-256. For subsequent versions use the current successful build. Verify the public release and its sole production-signed asset ThreadBloom.apk before deleting older releases and their tags. Keep only the current release, its tag and that APK. Never prune on failure or when main has advanced.

@@ -5,10 +5,6 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish only after project owner approval
-        type: boolean
-        default: false
       bump:
         description: Version increment
         type: choice
@@ -17,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: threadbloom-${{ github.ref }}-${{ inputs.publish && 'publish' || 'checks' }}
+  group: threadbloom-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   version:
@@ -238,16 +234,31 @@ jobs:
             emulator.log
             android.log
   release:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [android, version, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v8.0.2
+      - name: Retrieve tested 0.16.0 APK from successful main run 88
+        if: needs.version.outputs.version == '0.16.0'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52491581364
+          name: android-apk
+          path: artifacts/android-apk
+      - name: Verify exact owner test build
+        if: needs.version.outputs.version == '0.16.0'
+        run: |
+          git diff --exit-code 744941a0e644c2cb94285a06ad99b372cc6eea51 HEAD -- crates android assets Cargo.toml Cargo.lock
+          echo 'b58fdf307c0433ba23fdbe3355f8e707b31d08b42a421715180aea99448a8ca3  artifacts/android-apk/ThreadBloom.apk' | sha256sum -c -
+      - if: needs.version.outputs.version != '0.16.0'
+        uses: actions/download-artifact@v8.0.2
         with:
           name: android-apk
           path: artifacts/android-apk

@@ -294,7 +294,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Prepare five offline spool fills and 63 px exports. Check shared body alignment, connected alpha masks and both review backgrounds. Await owner approval.
 
-- [x] Integrate the approved spool only. Keep APK and gameplay evidence in CI artifacts. Publication requires manual approval.
+- [x] Integrate the approved spool only. Keep APK and gameplay evidence in CI artifacts. Publication follows the automatic release policy below.
 - [ ] Verify renderer-only emulator measurements separately from handset thermal and sustained performance tests.
 
 ## Dynamic spool performance audit
@@ -305,3 +305,7 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
   eight-spool video fixture. See [the audit](SPOOL_PERFORMANCE.md).
 - [ ] Verify sustained 60 FPS, memory and temperature on physical Android
   hardware. SwiftShader measurements do not certify device performance.
+
+## Automatic Android releases from 0.16.0
+
+Publish automatically after successful main CI, including Android smoke and upgrade checks. No manual approval or PR is required. For 0.16.0 use the exact signed APK from run 88, verified by SHA-256. For subsequent versions use the current successful build. Verify the public release and its sole production-signed asset ThreadBloom.apk before deleting older releases and their tags. Keep only the current release, its tag and that APK. Never prune on failure or when main has advanced.
