@@ -9,12 +9,15 @@ struct Vertex {
     material: [f32; 2],
 }
 
+type DrawRanges = (std::ops::Range<u32>, std::ops::Range<u32>);
+
 pub struct Spools {
+    pub bindings: wgpu::BindGroup,
     pub pipeline: wgpu::RenderPipeline,
     pub mesh: wgpu::Buffer,
     pub indices: wgpu::Buffer,
-    pub detailed: std::ops::Range<u32>,
-    pub reduced: std::ops::Range<u32>,
+    pub detailed: DrawRanges,
+    pub reduced: DrawRanges,
     pub depth: wgpu::TextureView,
 }
 
@@ -37,7 +40,11 @@ impl Spools {
             })
             .create_view(&Default::default())
     }
-    pub fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        config: &wgpu::SurfaceConfiguration,
+    ) -> Self {
         // Each profile segment has its own normals for crisp wooden rims.
         let profile: [(f32, f32); 17] = [
             (0., -0.85),
@@ -46,8 +53,8 @@ impl Spools {
             (0.74, -0.76),
             (0.74, -0.68),
             (0.70, -0.64),
-            (0.64, -0.60),
-            (0.64, 0.60),
+            (0.50, -0.60),
+            (0.50, 0.60),
             (0.70, 0.64),
             (0.74, 0.68),
             (0.74, 0.76),
@@ -65,8 +72,8 @@ impl Spools {
             (0.60, -0.85),
             (0.74, -0.72),
             (0.70, -0.64),
-            (0.64, -0.60),
-            (0.64, 0.60),
+            (0.50, -0.60),
+            (0.50, 0.60),
             (0.70, 0.64),
             (0.74, 0.72),
             (0.60, 0.85),
@@ -77,6 +84,9 @@ impl Spools {
         let mut mesh_range = |profile: &[(f32, f32)], sides: usize, core: usize, hole: usize| {
             let start = indices.len() as u32;
             for (i, pair) in profile.windows(2).enumerate() {
+                if i == core {
+                    continue;
+                }
                 let (r0, y0) = pair[0];
                 let (r1, y1) = pair[1];
                 let dr = r1 - r0;
@@ -90,16 +100,7 @@ impl Spools {
                         Vertex {
                             position: [r * cos, y, r * sin],
                             normal: [dy * cos / norm, -dr / norm, dy * sin / norm],
-                            material: [
-                                if i == core {
-                                    1.
-                                } else if i >= hole {
-                                    2.
-                                } else {
-                                    0.
-                                },
-                                y,
-                            ],
+                            material: [if i >= hole { 2. } else { 0. }, y],
                         }
                     };
                     vertices.extend_from_slice(&[make(r0, y0, j), make(r1, y1, j)]);
@@ -112,26 +113,6 @@ impl Spools {
                     indices.extend_from_slice(&[a, b, c, a, c, d]);
                 }
             }
-            // The growing yarn has a closed upper face. It scales with
-            // the cylinder and intersects the wooden spindle cleanly.
-            let base = vertices.len() as u32;
-            vertices.push(Vertex {
-                position: [0., 0.60, 0.],
-                normal: [0., 1., 0.],
-                material: [3., 0.60],
-            });
-            for j in 0..sides {
-                let angle = j as f32 * std::f32::consts::TAU / sides as f32;
-                let (sin, cos) = angle.sin_cos();
-                vertices.push(Vertex {
-                    position: [0.64 * cos, 0.60, 0.64 * sin],
-                    normal: [0., 1., 0.],
-                    material: [3., 0.60],
-                });
-            }
-            for j in 0..sides as u32 {
-                indices.extend_from_slice(&[base, base + 1 + (j + 1) % sides as u32, base + 1 + j]);
-            }
             // The spindle remains visible above the growing yarn cylinder.
             let base = vertices.len() as u32;
             for j in 0..sides {
@@ -139,7 +120,7 @@ impl Spools {
                     let angle = k as f32 * std::f32::consts::TAU / sides as f32;
                     let (sin, cos) = angle.sin_cos();
                     Vertex {
-                        position: [0.30 * cos, y, 0.30 * sin],
+                        position: [0.50 * cos, y, 0.50 * sin],
                         normal: [cos, 0., sin],
                         material: [4., y],
                     }
@@ -153,7 +134,28 @@ impl Spools {
                 let c = d + 1;
                 indices.extend_from_slice(&[a, b, c, a, c, d]);
             }
-            start..indices.len() as u32
+            let split = indices.len() as u32;
+            // One continuous strip. The shader clamps its final segment to
+            // the live tip. No CPU geometry allocation during winding.
+            let base = vertices.len() as u32;
+            let steps = 20 * sides;
+            for step in 0..=steps {
+                let t = step as f32 / steps as f32;
+                for edge in [-1., 0., 1.] {
+                    vertices.push(Vertex {
+                        position: [t, edge, 0.],
+                        normal: [0., 0., 0.],
+                        material: [1., edge],
+                    });
+                }
+                if step != steps {
+                    for side in 0..2 {
+                        let a = base + step as u32 * 3 + side;
+                        indices.extend_from_slice(&[a, a + 1, a + 4, a, a + 4, a + 3]);
+                    }
+                }
+            }
+            (start..split, split..indices.len() as u32)
         };
         let detailed = mesh_range(&profile, 24, 6, 13);
         // Keep the same silhouette and material regions with fewer bevels
@@ -204,7 +206,36 @@ impl Spools {
             }),
             multisample: Default::default(), multiview: None, cache: None,
         });
+        let grain = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Atelier maple"),
+                size: wgpu::Extent3d {
+                    width: 64,
+                    height: 96,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            include_bytes!("maple.r8"),
+        );
+        let grain_view = grain.create_view(&Default::default());
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Maple grain"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&grain_view),
+            }],
+        });
         Self {
+            bindings,
             pipeline,
             mesh,
             indices,

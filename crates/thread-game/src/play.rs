@@ -302,6 +302,7 @@ impl Animation {
         dt: f32,
         level: &Level,
         falls: &[f32],
+        state: &State,
     ) -> Option<usize> {
         match &mut self.phase {
             Phase::Flight(_) => {
@@ -316,10 +317,12 @@ impl Animation {
                 let fall = falls[level.column(&level.stitches[*i])];
                 let start = bottom_position(level, *i, fall, aspect);
                 let mut end = slot(level, self.target);
-                let angle = self.t * std::f32::consts::TAU;
+                let spool = state.slots[self.target].as_ref()?;
+                let fill = (spool.used as f32 + self.t) / spool.capacity as f32;
                 let scale = spool_scale(level, aspect);
-                end[0] += scale * 0.59 * angle.sin() / aspect;
-                end[1] += scale * (0.2 + 0.3 * angle.cos());
+                // Project the front of the active turn with the mesh camera.
+                end[0] -= scale * 0.037 / aspect;
+                end[1] += scale * ((fill - 0.5) * 1.13 * 0.932 - 0.224);
                 self.acc = (self.acc + dt.max(0.)).min(WIND_STEP * MAX_WIND_SUBSTEPS as f32);
                 let steps = (self.acc / WIND_STEP) as usize;
                 self.acc -= steps as f32 * WIND_STEP;
@@ -424,7 +427,7 @@ impl Animations {
         let mut completed_count = 0;
         for (slot, animation) in self.slots.iter_mut().enumerate() {
             if let Some(a) = animation {
-                if let Some(i) = a.advance_parallel(aspect, dt, level, &self.falls) {
+                if let Some(i) = a.advance_parallel(aspect, dt, level, &self.falls, state) {
                     completed[completed_count] = (i, slot);
                     completed_count += 1;
                 }

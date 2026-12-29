@@ -80,4 +80,8 @@ texture and embedded masks are removed. See [asset specifications](assets/ui/REA
 
 ## 0.15.4 · offline art review
 
-[Provenance and sprite layout](ART_ASSETS.md) cover the standalone PNG studies in art/review/atelier. No shipping atlas, renderer or gameplay data changes.
+[Provenance and sprite layout](ART_ASSETS.md) cover the standalone PNG studies in art/review/0.15.4. No shipping atlas, renderer or gameplay data changes.
+
+## Atelier spool integration
+
+The existing instanced lathe retains its external rim profile and physical scale. maple.r8 is the luminance of the approved neutral spool-study/000.png shaft, cropped at (40,75) to 124×165 then resampled to 64×96. The independent indexed helix has 20 turns. The vertex shader advances its endpoint by the fraction (used + current wind progress) / capacity. The outer winding is bounded by radius 0.621 and height ±0.594 between the ±0.60 inner rim faces. The rack prefix skips the thread draw. No texture uploads during winding. The CI probe changes only a temporary emulator library after the APK is packaged.

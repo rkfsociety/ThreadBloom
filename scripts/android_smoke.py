@@ -407,6 +407,10 @@ def main():
     screen("rejection-after")
     if not unchanged_board_and_slots(board, capture()):
         raise RuntimeError("Picture or slots changed after a rejected tap")
+    # Record actual gameplay independently of frame-time measurements.
+    recorder = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "8",
+                                 "--bit-rate", "4000000", "/sdcard/threadbloom.mp4"])
+    time.sleep(0.6)
     # Three taps can enter separate slots before their flights finish.
     for cell in (0, 1, 2):
         tap(round(25.2 + (cell + 0.5) * 83.7), 863, 0)
@@ -416,6 +420,10 @@ def main():
         time.sleep(0.06)
     tap(634, 62)
     screen("pause")
+    if recorder.wait(timeout=25) == 0:
+        adb("pull", "/sdcard/threadbloom.mp4", str(OUT / "gameplay.mp4"))
+    else:
+        raise RuntimeError("Android screenrecord failed")
     tap(360, 1238)  # Restart
     check("reset", False)
     play_bloom()

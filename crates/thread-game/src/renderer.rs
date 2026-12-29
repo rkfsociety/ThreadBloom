@@ -199,7 +199,7 @@ impl Gpu {
                 },
             ],
         });
-        let spools = spool::Spools::new(&device, &config);
+        let spools = spool::Spools::new(&device, &queue, &config);
         let board = Board::new(&device, config.format);
         let capacity = 1024;
         let instances = Self::instance_buffer(&device, capacity);
@@ -395,7 +395,7 @@ impl Gpu {
                 });
                 let Some(spool) = spool else { continue };
                 let mut fill = spool.used as f32;
-                let mut turn = spool.used as f32 * 0.5;
+                let mut turn = 0.;
                 let h = scale;
                 if let Some(a) = animations.get(i).and_then(Option::as_ref) {
                     match a.phase {
@@ -411,7 +411,6 @@ impl Gpu {
                         }
                         Phase::Wind(..) => {
                             fill += a.t;
-                            turn += a.t * 0.5;
                         }
                         Phase::Waiting => {}
                     }
@@ -599,6 +598,11 @@ impl Gpu {
                 });
             }
         }
+        let bare = self
+            .spool_scratch
+            .iter()
+            .take_while(|item| item.shape[3] == 0.)
+            .count() as u32;
         let spool_start = instances.len() as u32;
         instances.append(&mut self.spool_scratch);
         // Counters sit above the full-size mesh, including on partly drained queues.
@@ -710,6 +714,7 @@ impl Gpu {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.spools.pipeline);
+            pass.set_bind_group(0, &self.spools.bindings, &[]);
             pass.set_vertex_buffer(0, self.spools.mesh.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
             pass.set_index_buffer(self.spools.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -718,7 +723,10 @@ impl Gpu {
             } else {
                 &self.spools.detailed
             };
-            pass.draw_indexed(range.clone(), 0, spool_start..badge_start);
+            pass.draw_indexed(range.0.clone(), 0, spool_start..badge_start);
+            if spool_start + bare < badge_start {
+                pass.draw_indexed(range.1.clone(), 0, spool_start + bare..badge_start);
+            }
         }
         if badge_start < instances.len() as u32 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

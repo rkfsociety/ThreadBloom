@@ -81,5 +81,5 @@
 ## ThreadBloom v0.15.4 · art direction
 
 - All visual work must follow [ART_STYLE.md](ART_STYLE.md), [ART_ASSETS.md](ART_ASSETS.md) and [ART_PROMPTS.md](ART_PROMPTS.md). These supersede earlier conflicting material and palette guidance. Use original artwork only, never existing references or fragments.
-- Owner decision: Cotton 01 is cancelled. Never use art/review/0.15.4 as source material. Premium Embroidery / Handmade Atelier is the only active proposal. Keep trials in art/review/atelier until explicit approval. Do not integrate, tag or release before approval. Preserve gameplay and campaign.
+- Owner decision: Cotton 01 is cancelled. Never use art/review/0.15.4 as source material. Premium Embroidery / Handmade Atelier is the only active proposal. The owner approved integration of the maple spool and continuous winding only. Keep other trials offline. Publish only by explicit owner approval and manual dispatch. Preserve gameplay and campaign.
 - Only the project owner's explicit consent permits changing the approved style, including its base prompt, palette, materials and geometry. Record the decision and scope before making changes.

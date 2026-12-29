@@ -294,5 +294,5 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 
 - [x] Prepare five offline spool fills and 63 px exports. Check shared body alignment, connected alpha masks and both review backgrounds. Await owner approval.
 
-- [x] Check 481 offline helix samples and 5 maple spool milestones at both sizes. Visual basis accepted, final technical approval pending.
-- [ ] Measure Android frame timing and thermals on physical hardware. See [review notes](art/review/atelier/spool-study/helix/README.md).
+- [x] Integrate the approved spool only. Keep APK and gameplay evidence in CI artifacts. Publication requires manual approval.
+- [ ] Verify renderer-only emulator measurements separately from handset thermal and sustained performance tests.
