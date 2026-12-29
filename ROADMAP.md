@@ -309,3 +309,10 @@ Android is the only shipping platform. Checkboxes represent implemented work. De
 ## Automatic Android releases from 0.16.0
 
 Publish automatically after successful main CI, including Android smoke and upgrade checks. No manual approval or PR is required. For 0.16.0 use the exact signed APK from run 88, verified by SHA-256. For subsequent versions use the current successful build. Verify the public release and its sole production-signed asset ThreadBloom.apk before deleting older releases and their tags. Keep only the current release, its tag and that APK. Never prune on failure or when main has advanced.
+
+## Atelier presentation
+
+- [x] Owner confirmed smooth play on physical Android for 0.16.0.
+- [x] Trace maple.r8 through spool.rs and spool.wgsl. Update material shading,
+  shared controls and the smaller successor cube without changing game state.
+- [ ] Recheck sustained performance on a physical handset after this art pass.

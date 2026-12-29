@@ -72,8 +72,8 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
         let uv = vec2(0.5 + 0.49*v.local.x/0.50, 0.5-v.local.y/1.2);
         let coord = vec2<i32>(clamp(uv*vec2(64.,96.), vec2(0.), vec2(63.,95.)));
         let grain = textureLoad(maple, coord, 0).r;
-        let contact = 1.-0.28*smoothstep(0.42,0.60,abs(v.local.y));
-        color = vec3(0.93,0.56,0.28)*(0.48+0.65*grain)*contact;
+        let contact = 1.-0.44*smoothstep(0.42,0.60,abs(v.local.y));
+        color = vec3(0.93,0.56,0.28)*(0.21+1.12*grain)*contact;
     } else if v.material.x < 0.5 {
         // The spool flanges identify the stitch color even when empty.
         let spec = max(0.,dot(n,normalize(vec3(-0.26,0.62,-0.83))));
@@ -85,8 +85,9 @@ fn rotate(p: vec3<f32>) -> vec3<f32> {
     } else {
         let twist = v.local.x * 5026.548 + v.material.y*4.8;
         let ply = cos(twist)*(1.-smoothstep(0.7,3.0,fwidth(twist)));
-        let shade = 1.03 - 0.24 * abs(v.material.y) + 0.08 * ply;
-        color *= shade;
+        let shade = 1.28 - 0.62 * abs(v.material.y) + 0.14 * ply;
+        let tip = 1.-smoothstep(0.,0.05,v.fill-v.local.x);
+        color = color*shade + vec3(0.21,0.15,0.08)*tip*key;
     }
     return vec4(color * light, v.tint.a);
 }

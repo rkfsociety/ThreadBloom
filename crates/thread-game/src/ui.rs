@@ -13,7 +13,9 @@ type Tint = [f32; 4];
 const VELVET: Tint = [0.19, 0.019, 0.038, 1.];
 pub(crate) const LINEN: Tint = [0.92, 0.74, 0.5, 1.];
 pub(crate) const WALNUT: Tint = [0.32, 0.103, 0.036, 1.];
-const HONEY: Tint = [1., 0.56, 0.16, 1.];
+const ROSE: Tint = [0.55, 0.035, 0.064, 1.];
+const TEAL: Tint = [0.007, 0.1, 0.078, 1.];
+const GOLD: Tint = [0.9, 0.62, 0.24, 1.];
 const INK: Tint = [0.085, 0.017, 0.009, 1.];
 
 pub(crate) fn patch(
@@ -32,7 +34,7 @@ pub(crate) fn patch(
 
 pub(crate) fn panel(out: &mut Vec<Instance>, y: f32, w: f32, h: f32, aspect: f32) {
     patch(out, [0., y], [w, h], WALNUT, 8.);
-    patch(out, [0., y], [w - 0.009 / aspect, h - 0.009], LINEN, 24.);
+    patch(out, [0., y], [w - 0.018 / aspect, h - 0.018], LINEN, 24.);
 }
 
 pub(crate) fn backdrop(instances: &mut Vec<Instance>) {
@@ -82,16 +84,22 @@ pub(crate) fn panel_button(
         instances,
         center,
         [0.72, 0.098],
-        if primary { HONEY } else { LINEN },
+        if primary { TEAL } else { GOLD },
         24.,
     );
+    let start = instances.len();
     label(instances, caption, center, 0.05, aspect);
+    if primary {
+        for glyph in &mut instances[start..] {
+            glyph.color = LINEN;
+        }
+    }
 }
 
 pub(crate) fn icon(out: &mut Vec<Instance>, center: [f32; 2], aspect: f32, settings: bool) {
     let h = if settings { 0.064 } else { 0.046 };
     let w = (h / aspect).min(0.145);
-    patch(out, center, [w, h], HONEY, 6.);
+    patch(out, center, [w, h], GOLD, 24.);
     for i in -1..=1 {
         let y = center[1] + i as f32 * h * 0.39;
         patch(out, [center[0], y], [w * 0.57, h * 0.066], INK, 6.);
@@ -99,6 +107,17 @@ pub(crate) fn icon(out: &mut Vec<Instance>, center: [f32; 2], aspect: f32, setti
             let x = center[0] + w * if i == 0 { 0.29 } else { -0.21 };
             patch(out, [x, y], [w * 0.13, h * 0.155], INK, 6.);
         }
+    }
+}
+
+fn level_cube(out: &mut Vec<Instance>, n: usize, y: f32, r: f32, aspect: f32, tint: Tint) {
+    let size = [r / aspect, r];
+    patch(out, [0., y - r * 0.11], size, INK, 23.);
+    patch(out, [0., y], size, tint, 23.);
+    let start = out.len();
+    label(out, &n.to_string(), [0., y], r * 0.58, aspect);
+    for glyph in &mut out[start..] {
+        glyph.color = LINEN;
     }
 }
 
@@ -125,24 +144,13 @@ pub(crate) fn home(
     for side in [-1., 1.] {
         instances.push(Instance {
             position: [side * 0.65, 0.11],
-            color: WALNUT,
+            color: TEAL,
             shape: [12., 0.14, 0.34, side],
         });
     }
-    patch(
-        instances,
-        [0., 0.098],
-        [r / aspect, r],
-        [0.55, 0.055, 0.025, 1.],
-        24.,
-    );
-    let start = instances.len();
-    label(instances, &n.to_string(), [0., 0.098], r * 0.58, aspect);
-    for glyph in &mut instances[start..] {
-        glyph.color = LINEN;
-    }
+    level_cube(instances, n, 0.098, r, aspect, ROSE);
     if n < LEVEL_COUNT {
-        label(instances, &(n + 1).to_string(), [0., 0.52], 0.062, aspect);
+        level_cube(instances, n + 1, 0.54, r * 0.52, aspect, WALNUT);
     }
     let hoop = 0.095_f32.min(aspect * 0.21);
     patch(instances, [0., -0.315], [hoop / aspect, hoop], VELVET, 16.);

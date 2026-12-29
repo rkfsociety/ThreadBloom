@@ -137,8 +137,8 @@ def victory_visible(pixels):
     # Sample inside the linen hem and left of the Next label. The weave
     # varies per pixel, so compare material colours instead of exact repeats.
     linen = sum(r > 190 and g > 155 and 95 < b < g-20 and r > g for r, g, b in samples)
-    honey = sum(r > 205 and r-g > 35 and g-b > 55 for r, g, b in button)
-    return linen > len(samples)*0.85 and honey > len(button)*0.85
+    teal = sum(65 < g < 120 and g-r > 40 and 0 < g-b < 25 for r, g, b in button)
+    return linen > len(samples)*0.85 and teal > len(button)*0.85
 
 
 def save_rgba_frame(name, pixels, width=720, height=1440):
