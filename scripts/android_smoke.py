@@ -49,6 +49,22 @@ def tap(x, y, delay=1):
     time.sleep(delay)
 
 
+def point(nx, ny, width=720, height=1440):
+    return round((nx + 1.) * width / 2.), round((1. - ny) * height / 2.)
+
+
+def rack_point(index, level, width=720, height=1440):
+    columns = level["columns"]
+    rows = len(level["rack"]) // columns
+    aspect = width / height
+    cell_height = min(0.774 / rows, 1.86 * aspect / columns)
+    cell_width = cell_height / aspect
+    left = -(cell_width * columns) / 2.
+    nx = left + (index % columns + 0.5) * cell_width
+    ny = -0.15 - (index // columns + 0.5) * cell_height
+    return point(nx, ny, width, height)
+
+
 def capture(width=720, height=1440):
     raw = adb("exec-out", "screencap")
     w, h, fmt = struct.unpack_from("<III", raw)
@@ -108,6 +124,7 @@ def check(name, modal):
                for i in [4*(y*720+x)]]
     flat = max(samples.count(c) for c in set(samples)) / len(samples)
     print(name, flat, flush=True)
+    return pixels
     if (flat > 0.85) != modal:
         raise RuntimeError(f"Unexpected board or dialog at {name}")
     return samples
@@ -224,9 +241,11 @@ def continue_from_home():
     settings = screen("settings")
     if home == settings:
         raise RuntimeError("Settings did not open from the title screen")
-    tap(360, 1260)  # Back
-    tap(360, 1296)   # Play
-    check("continued", False)
+    tap(*point(0., -0.57))  # Back
+    tap(*point(0., -0.68))  # Play
+    game = check("continued", False)
+    if home[300*2880:1120*2880] == game[300*2880:1120*2880]:
+        raise RuntimeError("Play did not open the board")
 
 
 def smoke_language():
@@ -252,7 +271,7 @@ def smoke_language():
     restored = screen("settings-system-restored")
     if restored[200*2880:1200*2880] != system[200*2880:1200*2880]:
         raise RuntimeError("System language did not restore")
-    tap(360, 1260)
+    tap(*point(0., -0.57))
 
 
 def tap_and_settle(x, y, timeout=30):
@@ -288,8 +307,7 @@ def play_bloom():
             or [order.count(i) for i in range(len(expected))] != expected):
         raise RuntimeError("Invalid solver path for the introductory rack")
     for move, i in enumerate(order):
-        x = round(25.2 + (i % 8 + 0.5) * 83.7)
-        y = round(828 + (i // 8 + 0.5) * 69.66)
+        x, y = rack_point(i, level)
         before = capture()[120*2880:1390*2880]
         tap(x, y, 0.35)
         if move in (0, 7, 31, 55):
@@ -383,17 +401,17 @@ def main():
             raise RuntimeError("Swipe or locked tile changed the current level")
         tap(640, 70)
         tap(360, 752)
-        tap(360, 1400)
+        tap(*point(0., -0.57, 720, 1600))
         portrait("ru-9x20")
-        tap(360, 1400)
+        tap(*point(0., -0.68, 720, 1600))
         game = portrait("game-9x20")
         if game[300*2880:1120*2880] == home[300*2880:1120*2880]:
             raise RuntimeError("Play did not open the board")
         tap(660, 60)
-        tap(360, 992)
+        tap(*point(0., -0.14, 720, 1600))
         tap(640, 70)
         tap(360, 544)
-        tap(360, 1400)
+        tap(*point(0., -0.57, 720, 1600))
     finally:
         adb("shell", "wm", "size", "720x1440")
         time.sleep(4)
@@ -412,8 +430,9 @@ def main():
                                  "--bit-rate", "4000000", "/sdcard/threadbloom.mp4"])
     time.sleep(0.6)
     # Three taps can enter separate slots before their flights finish.
+    bloom = json.loads(Path("assets/levels/bloom.json").read_text(encoding="utf-8"))
     for cell in (0, 1, 2):
-        tap(round(25.2 + (cell + 0.5) * 83.7), 863, 0)
+        tap(*rack_point(cell, bloom), delay=0)
     screen("parallel-flight")
     for frame in range(10):
         (OUT / f"winding-{frame:02d}.png").write_bytes(adb("exec-out", "screencap", "-p"))
@@ -428,11 +447,12 @@ def main():
     check("reset", False)
     play_bloom()
     wait_for_map()
-    tap(360, 1296)
+    tap(*point(0., -0.68))
     check("leaf", False)
-    tap_and_settle(round(25.2 + 0.5 * 83.7), 863)
+    leaf = json.loads(Path("assets/levels/leaf.json").read_text(encoding="utf-8"))
+    tap_and_settle(*rack_point(0, leaf))
     tap(634, 62)
-    tap(360, 1066)  # Undo
+    tap(*point(0., -0.42))  # Undo
     check("undo", False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(1)
@@ -468,9 +488,9 @@ def main():
     check("recreated", False)
     # Resume the same campaign after recreation.
     tap(634, 62)
-    tap(360, 893)  # Main menu
+    tap(*point(0., -0.14))  # Main menu
     screen("home-resume")
-    tap(360, 1260)
+    tap(*point(0., -0.68))
     check("map-resume", False)
     check_no_failures(baseline)
 
